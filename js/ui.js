@@ -48,7 +48,7 @@
     studioRecipeOpen: false,
     studioDoors: [
       { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], tripwire: true },
-      { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], tripwire: false }
+      { id: 'd2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
     ]
   };
 
@@ -1388,7 +1388,7 @@
       desc: 'Path 1 is a single Hybrid lock requiring BOTH Current ECC & Stronger ECC signatures together (with Tripwire armed), while Path 2 is a Quantum-Proof fallback.',
       doors: [
         { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], tripwire: true },
-        { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], tripwire: false }
+        { id: 'd2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ]
     },
     'three-tier': {
