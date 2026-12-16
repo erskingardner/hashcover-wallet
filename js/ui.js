@@ -34,7 +34,7 @@
     // Coins filter
     utxoFilter: 'all',
     // Vault Studio Visual Playground state
-    studioLens: 'flow', // Default to Spend Paths ('flow' | 'doors' | 'merkle')
+    studioLens: 'flow', // Default to Spend Paths ('flow' | 'doors')
     studioSituation: {
       fastCracked: false,
       strongerCracked: false,
@@ -1453,8 +1453,8 @@
           kind: lk,
           hasTripwire,
           status: 'holding',
-          shortBadge: lk === 'shrincs' ? 'QUANTUM · HOLDS' : 'HOLDS FIRM',
-          text: lk === 'shrincs' ? 'Quantum-Proof — holds firm!' : 'Not cracked — holds firm!'
+          shortBadge: lk === 'shrincs' ? 'QUANTUM · HOLDS' : 'HOLDS',
+          text: lk === 'shrincs' ? 'Quantum-Proof — holds!' : 'Not cracked — holds!'
         };
       }
       return {
@@ -1532,7 +1532,7 @@
     const chamberMsg = isAttack
       ? (anyBreached
           ? `<strong class="text-rose">VAULT BREACHED!</strong> An attacker only needs <strong>ONE</strong> open weak door to drain the vault—try turning on <strong>Tripwire Triggered</strong> or stacking a second lock in Custom Builder!`
-          : `<strong class="text-emerald">VAULT HELD FIRM!</strong> Even under the selected break(s), every door either held with a second lock, was sealed by a Tripwire, or stayed time-locked.`)
+          : `<strong class="text-emerald">VAULT HELD!</strong> Even under the selected break(s), every path either held with a second lock, was sealed by a Tripwire, or stayed time-locked.`)
       : (sit.tripwireTriggered
           ? `<strong>Tripwire Triggered:</strong> Tripwired ECC doors are sealed shut (cyan), while your remaining open doors stay spendable.`
           : `Your bitcoin sits inside one sealed vault. Tap <strong>ANY ONE</strong> open door to walk through it—all other doors stay hidden from Bitcoin.`);
@@ -1878,241 +1878,6 @@
     `;
   }
 
-  function renderStudioMerkleLens(vault, sit) {
-    const activeLeaf = vault.leaves.find((l) => l.id === ui.studioActiveDoorId) || vault.leaves[0];
-    const proofSet = new Set((activeLeaf.proofHashes || []).map((p) => `${p.level}:${p.index}`));
-    const sealed = ui.studioSealed;
-    const isAttack = sit.fastCracked || sit.strongerCracked;
-
-    const leafEvals = vault.leaves.map((l) => evaluateStudioDoor(l, sit));
-    const breachedIndices = leafEvals.map((ev, i) => (ev.doorStatus === 'breached' ? i : -1)).filter((i) => i >= 0);
-    const anyBreached = breachedIndices.length > 0;
-
-    const breachedPathSet = new Set();
-    breachedIndices.forEach((leafIdx) => {
-      let idx = leafIdx;
-      for (let lv = 0; lv < vault.levels.length; lv++) {
-        breachedPathSet.add(`${lv}:${idx}`);
-        idx = Math.floor(idx / 2);
-      }
-    });
-
-    const svgW = 860;
-    const levelCount = vault.levels.length;
-    const svgH = Math.max(255, levelCount * 105 + 75);
-    const topY = 48;
-    const yGap = levelCount > 1 ? (svgH - 115) / (levelCount - 1) : 0;
-
-    const coords = vault.levels.map((lvl, lvIdx) => {
-      const y = topY + (levelCount - 1 - lvIdx) * yGap;
-      const n = lvl.length;
-      return lvl.map((node, i) => ({
-        x: ((i + 0.5) / n) * (svgW - 80) + 40,
-        y,
-        node,
-        lvIdx,
-        i
-      }));
-    });
-
-    const activePathSet = new Set();
-    let curIdx = vault.leaves.findIndex((l) => l.id === activeLeaf.id);
-    for (let lv = 0; lv < levelCount; lv++) {
-      activePathSet.add(`${lv}:${curIdx}`);
-      curIdx = Math.floor(curIdx / 2);
-    }
-
-    let linesSvg = '';
-    for (let lv = 1; lv < levelCount; lv++) {
-      coords[lv].forEach((parent) => {
-        const left = coords[lv - 1][parent.node.leftIdx];
-        const right = parent.node.rightIdx !== null ? coords[lv - 1][parent.node.rightIdx] : null;
-        [left, right].filter(Boolean).forEach((child) => {
-          const key = `${child.lvIdx}:${child.i}`;
-          let stroke = '#334155';
-          let width = 1.5;
-          let dash = '';
-          let opacity = 0.35;
-
-          if (isAttack) {
-            if (!sealed && breachedPathSet.has(key)) {
-              stroke = '#ef4444'; width = 2.8; opacity = 1;
-            } else if (sealed && breachedPathSet.has(key)) {
-              stroke = '#f59e0b'; width = 1.8; dash = '5 4'; opacity = 0.65;
-            } else {
-              const childEv = child.lvIdx === 0 ? leafEvals[child.i] : null;
-              stroke = childEv && childEv.doorStatus === 'tripped' ? '#06b6d4' : '#10b981';
-              opacity = sealed ? 0.3 : 0.5;
-            }
-          } else if (sit.tripwireTriggered) {
-            const childEv = child.lvIdx === 0 ? leafEvals[child.i] : null;
-            if (childEv && childEv.doorStatus === 'tripped') {
-              stroke = '#06b6d4'; dash = '4 4'; opacity = 0.7;
-            } else {
-              stroke = '#10b981'; width = 2; opacity = 0.85;
-            }
-          } else if (!sealed) {
-            const onPath = activePathSet.has(key);
-            const isProof = proofSet.has(key);
-            stroke = onPath ? '#10b981' : (isProof ? '#06b6d4' : '#334155');
-            width = onPath ? 2.6 : 1.5;
-            dash = isProof ? '5 4' : '';
-            opacity = onPath || isProof ? 1 : 0.22;
-          }
-
-          linesSvg += `<line x1="${parent.x}" y1="${parent.y + 24}" x2="${child.x}" y2="${child.y - 24}" stroke="${stroke}" stroke-width="${width}" stroke-dasharray="${dash}" opacity="${opacity}"/>`;
-        });
-      });
-    }
-
-    let nodesSvg = '';
-    coords.forEach((lvl) => {
-      lvl.forEach((pt) => {
-        const isRoot = pt.lvIdx === levelCount - 1;
-        const isLeaf = pt.lvIdx === 0;
-        const key = `${pt.lvIdx}:${pt.i}`;
-        const leafObj = isLeaf ? vault.leaves[pt.i] : null;
-        const leafEv = isLeaf ? leafEvals[pt.i] : null;
-
-        let stroke = '#334155';
-        let fill = '#0f172a';
-        let opacity = 1;
-        let subColor = '#94a3b8';
-        let subLabel = isRoot ? `${vault.hrp}1z… (Public Address)` : `Hash: ${pt.node.hash.slice(0, 10)}…`;
-        let title = isRoot ? 'P2MR Address Seal (32B Root)' : (isLeaf ? `Path ${pt.i + 1}: ${leafObj.name.slice(0, 18)}` : 'Combined Branch Hash');
-
-        if (isAttack) {
-          if (isRoot) {
-            if (sealed) {
-              stroke = anyBreached ? '#f59e0b' : '#10b981';
-              fill = anyBreached ? '#221a0c' : '#0c241c';
-              subColor = anyBreached ? '#fcd34d' : '#6ee7b7';
-              subLabel = anyBreached ? 'SEALED (Safe unless keys leak)' : 'SEALED & SAFE';
-            } else {
-              stroke = anyBreached ? '#ef4444' : '#10b981';
-              fill = anyBreached ? '#2b1015' : '#0c241c';
-              subColor = anyBreached ? '#fca5a5' : '#6ee7b7';
-              subLabel = anyBreached ? 'VAULT BREACHED VIA WEAK LEAF!' : 'ALL LEAVES HELD FIRM!';
-            }
-          } else if (isLeaf) {
-            if (leafEv.doorStatus === 'breached') {
-              stroke = sealed ? '#f59e0b' : '#ef4444';
-              fill = sealed ? '#22180b' : '#2c1116';
-              subColor = sealed ? '#fcd34d' : '#fca5a5';
-              opacity = sealed ? 0.78 : 1;
-              subLabel = sealed ? 'AT RISK IF SCRIPT LEAKS' : 'BREACHED!';
-            } else if (leafEv.doorStatus === 'tripped') {
-              stroke = '#06b6d4'; fill = '#0a212a'; subColor = '#67e8f9';
-              subLabel = 'SAVED BY TRIPWIRE!';
-            } else if (leafEv.doorStatus === 'waiting') {
-              stroke = '#f59e0b'; fill = '#221a0b'; subColor = '#fde68a';
-              subLabel = `TIME-LOCKED (${leafObj.timelockDays}d)`;
-            } else {
-              stroke = '#10b981'; fill = '#0c241c'; subColor = '#6ee7b7';
-              opacity = sealed ? 0.55 : 0.95;
-              subLabel = leafEv.lockStates.some((ls) => ls.status === 'cracked') ? 'BLOCKED (AND LOCK HELD!)' : 'HELD FIRM';
-            }
-          } else if (breachedPathSet.has(key)) {
-            stroke = sealed ? '#f59e0b' : '#ef4444';
-            fill = sealed ? '#20170a' : '#261015';
-            subColor = sealed ? '#fcd34d' : '#fca5a5';
-            opacity = sealed ? 0.7 : 1;
-            subLabel = sealed ? 'Hidden until exposed' : 'Breach reaches root!';
-          } else {
-            opacity = 0.45;
-          }
-        } else if (sit.tripwireTriggered) {
-          if (isRoot) {
-            stroke = '#06b6d4'; fill = '#0a212a'; subColor = '#67e8f9';
-            subLabel = 'Tripwire Active on ECC Leaves';
-          } else if (isLeaf) {
-            if (leafEv.doorStatus === 'tripped') {
-              stroke = '#06b6d4'; fill = '#0a1f28'; subColor = '#67e8f9'; opacity = 0.78;
-              subLabel = 'TRIPWIRE · LOCKED OFF';
-            } else if (leafEv.doorStatus === 'waiting') {
-              stroke = '#f59e0b'; fill = '#221a0b'; subColor = '#fde68a';
-              subLabel = `WAIT ${leafObj.timelockDays} DAYS`;
-            } else {
-              stroke = '#10b981'; fill = '#0d2920'; subColor = '#6ee7b7';
-              subLabel = 'OPEN FOR YOU TO SPEND';
-            }
-          } else {
-            stroke = '#06b6d4'; opacity = 0.65;
-          }
-        } else {
-          const onPath = !sealed && activePathSet.has(key);
-          const isProof = !sealed && proofSet.has(key);
-          opacity = sealed && !isRoot ? 0.34 : 1;
-
-          if (isRoot) {
-            stroke = '#10b981'; fill = '#0c241c'; subColor = '#6ee7b7';
-          } else if (!sealed) {
-            if (isLeaf && leafEv.doorStatus === 'waiting') {
-              stroke = '#f59e0b'; fill = '#221a0b'; subColor = '#fde68a'; opacity = 0.85;
-              subLabel = `TIME-LOCKED (${leafObj.timelockDays}d)`;
-            } else if (onPath) {
-              stroke = '#10b981'; fill = '#0d2920'; subColor = '#6ee7b7';
-              subLabel = isLeaf ? `REVEALED · ${M.formatUsd(leafObj.vbytes * ui.studioFeeRate)}` : 'Verified Branch';
-            } else if (isProof) {
-              stroke = '#06b6d4'; fill = '#0a212a'; subColor = '#67e8f9';
-              subLabel = '32B Opaque Proof (Hidden!)';
-            } else {
-              opacity = 0.22; subLabel = 'Never Sent to Bitcoin';
-            }
-          } else if (isLeaf) {
-            subLabel = 'Hidden inside address seal';
-          }
-        }
-
-        const w = isRoot ? 268 : (isLeaf ? 186 : 170);
-        const h = 48;
-
-        nodesSvg += `
-          <g class="${isLeaf ? 'studio-node-clickable' : ''}" ${isLeaf ? `data-studio-walk-door="${esc(leafObj.id)}"` : ''} opacity="${opacity}">
-            <rect x="${pt.x - w / 2}" y="${pt.y - h / 2}" width="${w}" height="${h}" rx="11" fill="${fill}" stroke="${stroke}" stroke-width="${isRoot || (!sealed && !sit.tripwireTriggered && activePathSet.has(key)) || (isAttack && !sealed && breachedPathSet.has(key)) ? 2.2 : 1.4}"/>
-            <text x="${pt.x}" y="${pt.y - 4}" text-anchor="middle" fill="#f1f5f9" font-size="11.5" font-weight="600">${esc(title)}</text>
-            <text x="${pt.x}" y="${pt.y + 13}" text-anchor="middle" fill="${subColor}" font-size="9.5" font-family="monospace">${esc(subLabel)}</text>
-          </g>
-        `;
-      });
-    });
-
-    const bannerCopy = isAttack
-      ? (sealed
-          ? (anyBreached
-              ? `<strong>Sealed State (Receiving):</strong> P2MR hides public keys inside the 32-byte seal, so an attacker can’t see them on-chain—<em>unless</em> your watch-only script leaked. Switch to <strong>2. Exposed / Mempool</strong> to see which leaves breach!`
-              : `<strong>Sealed &amp; Safe:</strong> Even if every leaf were revealed, no door can be breached under the active situation toggles!`)
-          : (anyBreached
-              ? `<strong class="text-rose">Exposed / Mempool Attack:</strong> The red path reaches the root through a breached leaf. Try toggling <strong>Tripwire Triggered</strong> on above to watch tripwired leaves seal shut!`
-              : `<strong class="text-emerald">All Leaves Safe!</strong> Under the current situation toggles, no attacker path reaches the root.`))
-      : (sit.tripwireTriggered
-          ? `<strong>Tripwire Triggered:</strong> ECC leaves with a Tripwire turn cyan (locked off), while Quantum-Proof leaves remain green and spendable.`
-          : (sealed
-              ? '<strong>Sealed State:</strong> On Bitcoin today, only the single top address seal exists on-chain. Nobody sees how many doors or what locks lie below.'
-              : `<strong>Spending Through "${esc(activeLeaf.name)}":</strong> Only your chosen door (emerald) is revealed; sibling doors stay hidden behind 32-byte opaque hash proofs (cyan).`));
-
-    return `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-        <div class="text-muted" style="font-size:12.5px;max-width:600px;">${bannerCopy}</div>
-        <div class="filter-pills">
-          <button class="pill-btn ${sealed ? 'active' : ''}" data-studio-seal="true">1. Sealed (On-Chain)</button>
-          <button class="pill-btn ${!sealed ? 'active' : ''}" data-studio-seal="false">2. ${isAttack ? 'Exposed / Mempool' : 'Opened (Spending)'}</button>
-        </div>
-      </div>
-
-      <div class="svg-stage">
-        <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Merkle tree privacy diagram">
-          ${linesSvg}
-          ${nodesSvg}
-        </svg>
-      </div>
-
-      <div class="text-muted" style="font-size:12px;">
-        Tap any Door at the bottom of the tree to inspect its proof (${activeLeaf.proofSteps} sibling hash${activeLeaf.proofSteps === 1 ? '' : 'es'} = ${activeLeaf.proofSteps * 32} raw bytes, or just <strong>+${activeLeaf.proofSteps * 8} vBytes</strong> after witness discount).
-      </div>
-    `;
-  }
-
   function renderStudioView() {
     const s = wallet.state;
     const sit = ui.studioSituation;
@@ -2132,9 +1897,7 @@
 
     const lensHtml = ui.studioLens === 'doors'
       ? renderStudioDoorsLens(vault, sit)
-      : (ui.studioLens === 'flow'
-          ? renderStudioFlowLens(vault, sit)
-          : renderStudioMerkleLens(vault, sit));
+      : renderStudioFlowLens(vault, sit);
 
     const currentRecipeTitle = isCustom
       ? `Custom Vault (${ui.studioDoors.length} Spend Path${ui.studioDoors.length === 1 ? '' : 's'})`
@@ -2305,10 +2068,6 @@
           <button class="lens-btn ${ui.studioLens === 'doors' ? 'active' : ''}" data-studio-lens="doors">
             <div class="lens-btn-title"><span>2. Vault Doors</span><span class="badge badge-cyan">Cards</span></div>
             <div class="lens-btn-desc">Card breakdown of each Spend Path’s stacked requirements, Tripwire status, and fee.</div>
-          </button>
-          <button class="lens-btn ${ui.studioLens === 'merkle' ? 'active' : ''}" data-studio-lens="merkle">
-            <div class="lens-btn-title"><span>3. Merkle Privacy Fold</span><span class="badge badge-violet">Tree</span></div>
-            <div class="lens-btn-desc">See all Spend Paths fold into one <code>${s.network === 'mainnet' ? 'bc1z' : 'tb1z'}</code> seal and stay hidden on spend.</div>
           </button>
         </div>
 
@@ -2825,17 +2584,9 @@
       });
     });
 
-    root.querySelectorAll('[data-studio-seal]').forEach((el) => {
-      el.addEventListener('click', () => {
-        ui.studioSealed = el.dataset.studioSeal === 'true';
-        render();
-      });
-    });
-
     root.querySelectorAll('[data-studio-walk-door]').forEach((el) => {
       el.addEventListener('click', () => {
         ui.studioActiveDoorId = el.dataset.studioWalkDoor;
-        ui.studioSealed = false;
         render();
       });
     });
