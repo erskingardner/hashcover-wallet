@@ -32,6 +32,7 @@
     receiveLabel: '',
     receiveDepositBtc: 0.25,
     receivePreviewIndex: null,
+    receiveActiveDoorId: 'r1',
     receiveRecipeOpen: false,
     activeReceiveRecord: null,
     // Send state
@@ -1385,6 +1386,38 @@
   }
 
   // --- VIEW 4: RECEIVE ---
+  function buildReceivePreviewDoors(outputType, tripwire) {
+    const twSecp = tripwire === 'secp256k1' || tripwire === 'all-ecc';
+    const twP521 = tripwire === 'all-ecc';
+    if (outputType === 'p2mr-tri') {
+      return [
+        { id: 'r1', name: 'Current ECC Path', locks: ['secp256k1'], tripwire: twSecp },
+        { id: 'r2', name: 'Stronger ECC Path', locks: ['p521'], tripwire: twP521 },
+        { id: 'r3', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+      ];
+    }
+    if (outputType === 'p2mr-p521-shrincs') {
+      return [
+        { id: 'r1', name: 'Stronger ECC Path', locks: ['p521'], tripwire: twP521 },
+        { id: 'r2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+      ];
+    }
+    if (outputType === 'p2mr-secp-shrincs') {
+      return [
+        { id: 'r1', name: 'Current ECC Path', locks: ['secp256k1'], tripwire: twSecp },
+        { id: 'r2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+      ];
+    }
+    if (outputType === 'p2mr-pure') {
+      return [
+        { id: 'r1', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+      ];
+    }
+    return [
+      { id: 'r1', name: outputType === 'p2tr' ? 'Taproot Key Path' : 'Native SegWit Path', locks: ['secp256k1'], tripwire: false }
+    ];
+  }
+
   function getReceiveVaultInfo(outputType, tripwire) {
     const hasTwSecp = tripwire === 'secp256k1' || tripwire === 'all-ecc';
     const hasTwP521 = tripwire === 'all-ecc';
@@ -1537,6 +1570,31 @@
     ];
 
     const activePqOpt = pqOptions.find((o) => o.id === ui.receiveType) || pqOptions[0];
+    const receiveDoors = buildReceivePreviewDoors(ui.receiveType, effectiveTripwire);
+    const receivePreviewVault = C.buildCustomP2MRVault({
+      network: s.network,
+      seedPhrase: s.seedPhrase,
+      keyIndex: ui.receivePreviewIndex,
+      doors: receiveDoors
+    });
+    if (!receivePreviewVault.leaves.some((l) => l.id === ui.receiveActiveDoorId)) {
+      ui.receiveActiveDoorId = receivePreviewVault.leaves[0].id;
+    }
+    const receivePreviewSit = {
+      fastCracked: false,
+      strongerCracked: false,
+      quantumCracked: false,
+      tripwireTriggered: false,
+      stateLost: false
+    };
+    const receiveFlowHtml = renderStudioFlowLens(receivePreviewVault, receivePreviewSit, {
+      activeDoorId: ui.receiveActiveDoorId,
+      walkAttr: 'data-receive-walk-door',
+      coinBtc: ui.receiveDepositBtc || 0.25,
+      feeRate: 8,
+      showCallout: false,
+      coinLabel: 'NEW COIN'
+    });
 
     return `
       <div class="page-header">
@@ -1659,6 +1717,14 @@
                 }).join('')}
               </div>
             `}
+
+            <div class="form-group" style="margin-bottom:0;">
+              <div class="form-label" style="margin-bottom:6px;">
+                <span>What You’re Getting · Spend Paths Preview <span class="text-muted" style="font-weight:400;">(at 8 sat/vB)</span></span>
+                ${isP2MR ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;min-height:22px;font-size:11px;" id="btn-receive-open-studio">Stress-test in Vault Studio →</button>` : ''}
+              </div>
+              ${receiveFlowHtml}
+            </div>
 
             <div class="form-group" style="margin-bottom:0;">
               <label class="form-label" for="receive-label">Address Label (Optional)</label>
@@ -2147,10 +2213,12 @@
     return '<0.1%';
   }
 
-  function formatStudioPathFee(leaf, sit) {
-    const coinSats = Math.max(1000, Math.round((parseFloat(ui.studioCoinBtc) || 0.1) * 1e8));
+  function formatStudioPathFee(leaf, sit, opts = {}) {
+    const coinBtc = opts.coinBtc !== undefined ? opts.coinBtc : ui.studioCoinBtc;
+    const feeRate = opts.feeRate !== undefined ? opts.feeRate : ui.studioFeeRate;
+    const coinSats = Math.max(1000, Math.round((parseFloat(coinBtc) || 0.1) * 1e8));
     if (!leaf.hasShrincs) {
-      const feeSats = leaf.vbytes * ui.studioFeeRate;
+      const feeSats = leaf.vbytes * feeRate;
       const pct = (feeSats / coinSats) * 100;
       return {
         primary: `${M.formatUsd(feeSats)} (${formatPctOfCoin(feeSats, coinSats)})`,
@@ -2161,8 +2229,8 @@
         unspendable: feeSats >= coinSats - 546
       };
     }
-    const statefulFee = leaf.vbytes * ui.studioFeeRate;
-    const statelessFee = leaf.statelessVbytes * ui.studioFeeRate;
+    const statefulFee = leaf.vbytes * feeRate;
+    const statelessFee = leaf.statelessVbytes * feeRate;
     if (sit.stateLost) {
       const pct = (statelessFee / coinSats) * 100;
       return {
@@ -2270,22 +2338,30 @@
     `;
   }
 
-  function renderStudioFlowLens(vault, sit) {
+  function renderStudioFlowLens(vault, sit, opts = {}) {
     const isAttack = sit.fastCracked || sit.strongerCracked || sit.quantumCracked;
     const evals = vault.leaves.map((leaf) => ({ leaf, ev: evaluateStudioDoor(leaf, sit) }));
+    const walkAttr = opts.walkAttr || 'data-studio-walk-door';
+    const showCallout = opts.showCallout !== undefined ? opts.showCallout : true;
+    const coinLabel = opts.coinLabel || 'YOUR COIN';
+    const coinBtc = opts.coinBtc !== undefined ? opts.coinBtc : ui.studioCoinBtc;
+    let activeDoorId = opts.activeDoorId !== undefined ? opts.activeDoorId : ui.studioActiveDoorId;
 
-    // Auto-select an open spendable path if the currently highlighted path is closed (e.g., tripwired or time-locked)
-    const curEval = evals.find((x) => x.leaf.id === ui.studioActiveDoorId);
+    // Auto-select an open spendable path if the currently highlighted path is closed
+    const curEval = evals.find((x) => x.leaf.id === activeDoorId);
     if (!curEval || !curEval.ev.ownerCanSpend) {
       const firstSpendable = evals.find((x) => x.ev.ownerCanSpend);
-      if (firstSpendable) ui.studioActiveDoorId = firstSpendable.leaf.id;
+      if (firstSpendable) {
+        activeDoorId = firstSpendable.leaf.id;
+        if (opts.activeDoorId === undefined) ui.studioActiveDoorId = firstSpendable.leaf.id;
+      }
     }
 
     const count = vault.leaves.length;
     const rowH = 142;
     const topPad = 40;
     const bottomPad = 24;
-    const svgH = Math.max(290, topPad + count * rowH + bottomPad);
+    const svgH = Math.max(count === 1 ? 196 : 290, topPad + count * rowH + bottomPad);
     const svgW = 900;
     const midY = topPad + (count * rowH) / 2;
     const startX = 112;
@@ -2308,7 +2384,7 @@
     let pathsSvg = '';
     evals.forEach(({ leaf, ev }, i) => {
       const y = topPad + i * rowH + rowH / 2;
-      const isSelected = ev.ownerCanSpend && ui.studioActiveDoorId === leaf.id;
+      const isSelected = ev.ownerCanSpend && activeDoorId === leaf.id;
       const ownerLaneY = isAttack ? y - 11 : y;
       const attackLaneY = y + 11;
 
@@ -2405,7 +2481,7 @@
         pillBg = '#0f3628'; pillFg = '#6ee7b7';
       }
 
-      const feeInfo = formatStudioPathFee(leaf, sit);
+      const feeInfo = formatStudioPathFee(leaf, sit, opts);
       const centerX = (pipeLeft + pipeRight) / 2;
       const feeColor = feeInfo.unspendable
         ? '#fca5a5'
@@ -2419,7 +2495,7 @@
         </text>
       `;
 
-      pathsSvg += `<g class="studio-node-clickable" data-studio-walk-door="${esc(leaf.id)}">`;
+      pathsSvg += `<g class="studio-node-clickable" ${walkAttr}="${esc(leaf.id)}">`;
       pathsSvg += `<rect x="${blockX}" y="${blockY}" width="${blockW}" height="${blockH}" rx="12" fill="${outerFill}" stroke="${outerStroke}" stroke-width="2"/>`;
 
       cells.forEach((c, cIdx) => {
@@ -2513,21 +2589,23 @@
       </div>
     `;
 
-    const coinSats = Math.max(1000, Math.round((parseFloat(ui.studioCoinBtc) || 0.1) * 1e8));
+    const coinSats = Math.max(1000, Math.round((parseFloat(coinBtc) || 0.1) * 1e8));
     const coinBtcLabel = `${M.formatBtcTrim(coinSats)} BTC`;
     const coinUsdLabel = M.formatUsd(coinSats);
 
     return `
-      <div class="callout" style="font-size:12.5px;">
-        <strong>How Spend Paths Work:</strong> Each branch is an alternative <strong>Spend Path (OR)</strong>. When a block is split by a <strong>dotted AND divider</strong>, it’s a <strong>Hybrid path</strong> (all sides required together in 1 transaction).
-        ${isAttack ? ' Top <strong class="text-emerald">green pipe</strong> shows whether <strong>you</strong> can still spend; bottom <strong class="text-rose">red pipe</strong> shows whether an <strong>attacker</strong> is blocked or breaks through.' : ''}
-      </div>
+      ${showCallout ? `
+        <div class="callout" style="font-size:12.5px;">
+          <strong>How Spend Paths Work:</strong> Each branch is an alternative <strong>Spend Path (OR)</strong>. When a block is split by a <strong>dotted AND divider</strong>, it’s a <strong>Hybrid path</strong> (all sides required together in 1 transaction).
+          ${isAttack ? ' Top <strong class="text-emerald">green pipe</strong> shows whether <strong>you</strong> can still spend; bottom <strong class="text-rose">red pipe</strong> shows whether an <strong>attacker</strong> is blocked or breaks through.' : ''}
+        </div>
+      ` : ''}
       <div class="svg-stage">
         ${legendHtml}
         <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Spend paths diagram">
           ${pathsSvg}
           <rect x="12" y="${midY - 38}" width="100" height="76" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
-          <text x="62" y="${midY - 12}" text-anchor="middle" fill="#f7931a" font-size="10.5" font-weight="700">YOUR COIN</text>
+          <text x="62" y="${midY - 12}" text-anchor="middle" fill="#f7931a" font-size="10.5" font-weight="700">${esc(coinLabel)}</text>
           <text x="62" y="${midY + 6}" text-anchor="middle" fill="#f1f5f9" font-size="11" font-family="monospace" font-weight="700">${esc(coinBtcLabel)}</text>
           <text x="62" y="${midY + 22}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${esc(coinUsdLabel)}</text>
           ${rightBoxesSvg}
@@ -3272,6 +3350,30 @@
         render();
       });
     });
+
+    root.querySelectorAll('[data-receive-walk-door]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.receiveActiveDoorId = el.dataset.receiveWalkDoor;
+        render();
+      });
+    });
+
+    const btnRecvOpenStudio = $('#btn-receive-open-studio');
+    if (btnRecvOpenStudio) {
+      btnRecvOpenStudio.addEventListener('click', () => {
+        const isP2MR = M.OUTPUT_TYPE_META[ui.receiveType].isP2MR;
+        const effTw = isP2MR && ui.receiveType !== 'p2mr-pure' ? ui.receiveTripwire : 'none';
+        ui.studioDoors = buildReceivePreviewDoors(ui.receiveType, effTw).map((d, idx) => ({
+          ...d,
+          id: `d${idx + 1}`,
+          locks: [...d.locks]
+        }));
+        ui.studioPreset = 'custom';
+        ui.studioActiveDoorId = ui.studioDoors[0].id;
+        ui.studioCoinBtc = ui.receiveDepositBtc || 0.25;
+        navigate('studio');
+      });
+    }
 
     const recvLabelEl = $('#receive-label');
     if (recvLabelEl) {
