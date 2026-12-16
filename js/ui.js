@@ -1468,38 +1468,49 @@
 
     const timeBlocked = leaf.timelockDays > 0 && !sit.timeElapsed;
     const anyTripped = lockStates.some((l) => l.status === 'tripped');
+    const allCracked = lockStates.every((l) => l.status === 'cracked');
+
+    const ownerCanSpend = !anyTripped && !timeBlocked;
+    const attackerCanSteal = isAttack && !anyTripped && !timeBlocked && allCracked;
 
     if (anyTripped) {
       return {
         doorStatus: 'tripped',
+        ownerCanSpend,
+        attackerCanSteal,
         timeBlocked,
         lockStates,
-        summary: 'Path locked off by Tripwire — ECC spending disabled here.'
+        summary: 'Path locked off by Tripwire — ECC spending disabled for everyone.'
       };
     }
     if (timeBlocked) {
       return {
         doorStatus: 'waiting',
+        ownerCanSpend,
+        attackerCanSteal,
         timeBlocked: true,
         lockStates,
         summary: `Locked until ${leaf.timelockDays}-day wait passes — check "Wait Time Passed" to test opening.`
       };
     }
     if (isAttack) {
-      const allCracked = lockStates.every((l) => l.status === 'cracked');
       return {
         doorStatus: allCracked ? 'breached' : 'held',
+        ownerCanSpend,
+        attackerCanSteal,
         timeBlocked: false,
         lockStates,
         summary: allCracked
-          ? 'BREACHED! Every lock required on this path was cracked.'
+          ? 'BREACHED! Every lock required on this path was cracked—an attacker can steal here.'
           : (lockStates.some((l) => l.status === 'cracked')
-              ? 'BLOCKED! One signature was cracked, but the hybrid companion lock held!'
-              : 'BLOCKED! Attacker cannot forge any signature on this path.')
+              ? 'SAFE FOR YOU · ATTACKER BLOCKED! One lock cracked, but the hybrid companion lock held.'
+              : 'SAFE FOR YOU · ATTACKER BLOCKED! You can still spend here; attacker cannot forge.')
       };
     }
     return {
       doorStatus: 'open',
+      ownerCanSpend,
+      attackerCanSteal,
       timeBlocked: false,
       lockStates,
       summary: leaf.timelockDays > 0 ? `${leaf.timelockDays}-day wait passed — path ready for you` : 'Single transaction spend path ready for you'
@@ -1604,27 +1615,44 @@
 
   function renderStudioFlowLens(vault, sit) {
     const isAttack = sit.fastCracked || sit.strongerCracked;
+    const evals = vault.leaves.map((leaf) => ({ leaf, ev: evaluateStudioDoor(leaf, sit) }));
+
+    // Auto-select an open spendable path if the currently highlighted path is closed (e.g., tripwired or time-locked)
+    const curEval = evals.find((x) => x.leaf.id === ui.studioActiveDoorId);
+    if (!curEval || !curEval.ev.ownerCanSpend) {
+      const firstSpendable = evals.find((x) => x.ev.ownerCanSpend);
+      if (firstSpendable) ui.studioActiveDoorId = firstSpendable.leaf.id;
+    }
+
     const count = vault.leaves.length;
-    const rowH = 132;
-    const svgH = Math.max(270, count * rowH + 56);
-    const svgW = 880;
-    const midY = svgH / 2;
+    const rowH = 138;
+    const svgH = Math.max(296, count * rowH + 74);
+    const svgW = 900;
+    const midY = svgH / 2 + 10;
     const startX = 112;
     const pipeLeft = 186;
-    const pipeRight = 694;
+    const pipeRight = 696;
     const endX = 768;
 
-    const evals = vault.leaves.map((leaf) => ({ leaf, ev: evaluateStudioDoor(leaf, sit) }));
-    const anyBreached = evals.some((x) => x.ev.doorStatus === 'breached');
-    const anyOpenForUser = evals.some((x) => x.ev.doorStatus === 'open');
+    const anyBreached = evals.some((x) => x.ev.attackerCanSteal);
+    const spendableCount = evals.filter((x) => x.ev.ownerCanSpend).length;
+    const anyOwnerSpend = spendableCount > 0;
+
+    // Right-side outcome target Y positions
+    const ownerTargetY = isAttack ? midY - 46 : midY;
+    const attackTargetY = midY + 46;
+
+    // Source lane Y offsets on YOUR COIN
+    const ownerStartY = isAttack ? midY - 11 : midY;
+    const attackStartY = midY + 11;
 
     let pathsSvg = '';
     evals.forEach(({ leaf, ev }, i) => {
-      const y = 66 + i * rowH + (svgH - (count * rowH + 56)) / 2;
-      const isSelected = !isAttack && ev.doorStatus === 'open' && ui.studioActiveDoorId === leaf.id;
-      const strokeW = Math.min(7, Math.max(3, Math.round(leaf.vbytes / 50)));
+      const y = 78 + i * rowH + (svgH - (count * rowH + 74)) / 2;
+      const isSelected = ev.ownerCanSpend && ui.studioActiveDoorId === leaf.id;
+      const ownerLaneY = isAttack ? y - 11 : y;
+      const attackLaneY = y + 11;
 
-      // Build conditions inside ONE unified spend-path block (divided by dotted internal lines!)
       const cells = [];
       if (leaf.timelockDays > 0) {
         cells.push({
@@ -1658,97 +1686,95 @@
       });
 
       const isHybrid = cells.length > 1;
-      const cellW = cells.length >= 4 ? 118 : (cells.length === 3 ? 148 : (cells.length === 2 ? 196 : 250));
+      const cellW = cells.length >= 4 ? 118 : (cells.length === 3 ? 148 : (cells.length === 2 ? 196 : 252));
       const blockW = cellW * cells.length;
-      const blockH = 74;
+      const blockH = 76;
       const blockX = (pipeLeft + pipeRight) / 2 - blockW / 2;
       const blockY = y - blockH / 2;
       const blockRight = blockX + blockW;
 
-      // Left entry curve (YOUR COIN -> left edge of unified path block)
-      const leftConduit = `M ${startX} ${midY} C ${startX + 40} ${midY}, ${pipeLeft - 36} ${y}, ${pipeLeft} ${y} L ${blockX} ${y}`;
-      // Right exit curve (right edge of unified path block -> SPEND / OUTCOME)
-      const rightConduit = `M ${blockRight} ${y} L ${pipeRight} ${y} C ${pipeRight + 36} ${y}, ${endX - 40} ${midY}, ${endX} ${midY}`;
+      // --- LANE 1 (TOP): YOUR SPEND PIPE (GREEN) ---
+      const ownerIn = `M ${startX} ${ownerStartY} C ${startX + 40} ${ownerStartY}, ${pipeLeft - 36} ${ownerLaneY}, ${pipeLeft} ${ownerLaneY} L ${blockX} ${ownerLaneY}`;
+      const ownerOut = `M ${blockRight} ${ownerLaneY} L ${pipeRight} ${ownerLaneY} C ${pipeRight + 36} ${ownerLaneY}, ${endX - 40} ${ownerTargetY}, ${endX} ${ownerTargetY}`;
 
-      // Background dark conduit tracks
-      pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#1b2433" stroke-width="${strokeW + 5}" stroke-linecap="round"/>`;
-      pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1b2433" stroke-width="${strokeW + 5}" stroke-linecap="round"/>`;
+      pathsSvg += `<path d="${ownerIn}" fill="none" stroke="#182230" stroke-width="7" stroke-linecap="round"/>`;
+      pathsSvg += `<path d="${ownerOut}" fill="none" stroke="#182230" stroke-width="7" stroke-linecap="round"/>`;
 
-      // Active flow colors on left entry & right exit!
-      const pathPasses = (!isAttack && ev.doorStatus === 'open') || (isAttack && ev.doorStatus === 'breached');
-      if (!isAttack) {
-        if (isSelected && pathPasses) {
-          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#10b981" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
-          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#10b981" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
-        } else if (ev.doorStatus === 'tripped') {
-          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#06b6d4" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.5"/>`;
-          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1e293b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.35"/>`;
-        } else if (ev.doorStatus === 'waiting') {
-          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#f59e0b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.55"/>`;
-          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1e293b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.35"/>`;
-        } else {
-          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#334155" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.55"/>`;
-          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#334155" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.55"/>`;
-        }
+      if (ev.ownerCanSpend) {
+        const ownerOpacity = isSelected ? 1 : 0.45;
+        const ownerStrokeW = isSelected ? 3.8 : 2.6;
+        pathsSvg += `<path d="${ownerIn}" fill="none" stroke="#10b981" stroke-width="${ownerStrokeW}" stroke-linecap="round" class="${isSelected ? 'flow-active' : ''}" opacity="${ownerOpacity}"/>`;
+        pathsSvg += `<path d="${ownerOut}" fill="none" stroke="#10b981" stroke-width="${ownerStrokeW}" stroke-linecap="round" class="${isSelected ? 'flow-active' : ''}" opacity="${ownerOpacity}"/>`;
       } else {
-        // Attack scenario: red flow enters the left of every path, and ONLY exits the right if BREACHED!
-        pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#ef4444" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active" opacity="${ev.doorStatus === 'breached' ? 1 : 0.7}"/>`;
-        if (ev.doorStatus === 'breached') {
-          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#ef4444" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
+        const stopCol = ev.doorStatus === 'tripped' ? '#06b6d4' : '#f59e0b';
+        pathsSvg += `<path d="${ownerIn}" fill="none" stroke="${stopCol}" stroke-width="2.6" stroke-linecap="round" opacity="0.5"/>`;
+        // Crisp stop bar on left edge showing owner cannot use this path
+        pathsSvg += `<line x1="${blockX - 5}" y1="${ownerLaneY - 6}" x2="${blockX - 5}" y2="${ownerLaneY + 6}" stroke="${stopCol}" stroke-width="2.4" stroke-linecap="round"/>`;
+      }
+
+      // --- LANE 2 (BOTTOM): ATTACKER PIPE (RED — shown whenever any crack checkbox is ON) ---
+      if (isAttack) {
+        const atkIn = `M ${startX} ${attackStartY} C ${startX + 40} ${attackStartY}, ${pipeLeft - 36} ${attackLaneY}, ${pipeLeft} ${attackLaneY} L ${blockX} ${attackLaneY}`;
+        const atkOut = `M ${blockRight} ${attackLaneY} L ${pipeRight} ${attackLaneY} C ${pipeRight + 36} ${attackLaneY}, ${endX - 40} ${attackTargetY}, ${endX} ${attackTargetY}`;
+
+        pathsSvg += `<path d="${atkIn}" fill="none" stroke="#182230" stroke-width="7" stroke-linecap="round"/>`;
+        pathsSvg += `<path d="${atkOut}" fill="none" stroke="#182230" stroke-width="7" stroke-linecap="round"/>`;
+
+        if (ev.attackerCanSteal) {
+          pathsSvg += `<path d="${atkIn}" fill="none" stroke="#ef4444" stroke-width="3.8" stroke-linecap="round" class="flow-active"/>`;
+          pathsSvg += `<path d="${atkOut}" fill="none" stroke="#ef4444" stroke-width="3.8" stroke-linecap="round" class="flow-active"/>`;
         } else {
-          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1e293b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.35"/>`;
+          // Attacker probes up to the block and gets STOPPED DEAD with a shield bar!
+          pathsSvg += `<path d="${atkIn}" fill="none" stroke="#ef4444" stroke-width="2.8" stroke-linecap="round" class="flow-active" opacity="0.65"/>`;
+          pathsSvg += `<line x1="${blockX - 5}" y1="${attackLaneY - 7}" x2="${blockX - 5}" y2="${attackLaneY + 7}" stroke="#10b981" stroke-width="2.8" stroke-linecap="round"/>`;
         }
       }
 
-      // Outer unified container styling
+      // --- UNIFIED SPEND PATH BLOCK STYLING ---
       let outerStroke = '#475569';
       let outerFill = '#0f172a';
-      let headerPillText = isHybrid ? `HYBRID · ALL ${cells.length} REQUIRED` : 'SINGLE LOCK';
-      let headerPillBg = '#1e293b';
-      let headerPillFg = '#cbd5e1';
+      let pillText = isHybrid ? `HYBRID · ALL ${cells.length} REQUIRED` : 'SINGLE LOCK';
+      let pillBg = '#1e293b';
+      let pillFg = '#cbd5e1';
 
-      if (ev.doorStatus === 'breached') {
+      if (ev.attackerCanSteal) {
         outerStroke = '#ef4444'; outerFill = '#240f14';
-        headerPillText = isHybrid ? 'HYBRID BREACHED · ALL CRACKED' : 'BREACHED!';
-        headerPillBg = '#45121a'; headerPillFg = '#fca5a5';
+        pillText = isHybrid ? 'HYBRID BREACHED · ATTACKER STEALS' : 'BREACHED · ATTACKER STEALS';
+        pillBg = '#45121a'; pillFg = '#fca5a5';
       } else if (ev.doorStatus === 'tripped') {
         outerStroke = '#06b6d4'; outerFill = '#0a1f28';
-        headerPillText = isAttack ? 'SAVED BY TRIPWIRE' : 'TRIPWIRE · PATH OFF';
-        headerPillBg = '#0d3140'; headerPillFg = '#67e8f9';
+        pillText = isAttack ? 'SAVED BY TRIPWIRE · PATH OFF' : 'TRIPWIRE · PATH OFF';
+        pillBg = '#0d3140'; pillFg = '#67e8f9';
       } else if (ev.doorStatus === 'waiting') {
         outerStroke = '#f59e0b'; outerFill = '#21190b';
-        headerPillText = `TIME-LOCKED · ${leaf.timelockDays}d WAIT`;
-        headerPillBg = '#3b290b'; headerPillFg = '#fde68a';
-      } else if (ev.doorStatus === 'held') {
+        pillText = `TIME-LOCKED · ${leaf.timelockDays}d WAIT`;
+        pillBg = '#3b290b'; pillFg = '#fde68a';
+      } else if (isAttack && ev.ownerCanSpend) {
         outerStroke = '#10b981'; outerFill = '#0b221a';
-        headerPillText = isHybrid ? 'HYBRID HELD · ATTACK BLOCKED' : 'BLOCKED · SAFE';
-        headerPillBg = '#0f3628'; headerPillFg = '#6ee7b7';
+        pillText = isHybrid ? 'SAFE · YOU SPEND · ATTACK BLOCKED' : 'SAFE · YOU SPEND · ATTACK BLOCKED';
+        pillBg = '#0f3628'; pillFg = '#6ee7b7';
       } else if (isSelected) {
         outerStroke = '#10b981'; outerFill = '#0c231b';
-        headerPillText = isHybrid ? `ACTIVE HYBRID · ALL ${cells.length} SIGNED TOGETHER` : 'ACTIVE SPEND PATH';
-        headerPillBg = '#0f3628'; headerPillFg = '#6ee7b7';
+        pillText = isHybrid ? `ACTIVE HYBRID · ALL ${cells.length} SIGNED TOGETHER` : 'ACTIVE SPEND PATH';
+        pillBg = '#0f3628'; pillFg = '#6ee7b7';
       }
 
       const feeSats = leaf.vbytes * ui.studioFeeRate;
       const centerX = (pipeLeft + pipeRight) / 2;
 
-      // Path title & fee caption above the unified block
       pathsSvg += `
-        <text x="${centerX}" y="${blockY - 12}" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">
+        <text x="${centerX}" y="${blockY - 11}" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">
           Spend Path ${i + 1}: ${esc(leaf.name)} · <tspan fill="#6ee7b7" font-family="monospace">${M.formatUsd(feeSats)}${ui.devMode ? ` (${leaf.vbytes} vB)` : ''}</tspan>
         </text>
       `;
 
-      // Unified single-transaction Spend Path Block
       pathsSvg += `<g class="studio-node-clickable" data-studio-walk-door="${esc(leaf.id)}">`;
       pathsSvg += `<rect x="${blockX}" y="${blockY}" width="${blockW}" height="${blockH}" rx="12" fill="${outerFill}" stroke="${outerStroke}" stroke-width="2"/>`;
 
-      // Individual condition cells separated by internal vertical DOTTED lines!
       cells.forEach((c, cIdx) => {
         const cx = blockX + cIdx * cellW;
         const cellMidX = cx + cellW / 2;
 
-        // Subtle per-cell status tint so in a Hybrid block you immediately see which half cracked vs which half held!
         let tintFill = 'transparent';
         let statusCol = '#94a3b8';
         if (c.status === 'cracked') { tintFill = 'rgba(239, 68, 68, 0.14)'; statusCol = '#fca5a5'; }
@@ -1761,10 +1787,8 @@
           pathsSvg += `<rect x="${cx + 2}" y="${blockY + 2}" width="${cellW - 4}" height="${blockH - 4}" rx="10" fill="${tintFill}"/>`;
         }
 
-        // Dotted vertical divider between stacked AND conditions inside the SAME block!
         if (cIdx > 0) {
           pathsSvg += `<line x1="${cx}" y1="${blockY + 8}" x2="${cx}" y2="${blockY + blockH - 8}" stroke="${outerStroke}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.8"/>`;
-          // Small "+ AND" badge centered right on the dotted line
           pathsSvg += `<rect x="${cx - 14}" y="${y - 9}" width="28" height="18" rx="5" fill="#090d13" stroke="${outerStroke}" stroke-width="1"/>`;
           pathsSvg += `<text x="${cx}" y="${y + 3}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-family="monospace" font-weight="700">AND</text>`;
         }
@@ -1776,33 +1800,73 @@
         `;
       });
 
-      // Small bottom pill badge naming whether this block is a Hybrid / Blocked / Breached / Tripwire path
-      const pillW = Math.min(blockW - 12, Math.max(118, headerPillText.length * 6.4 + 18));
+      const pillW = Math.min(blockW - 10, Math.max(124, pillText.length * 6.2 + 18));
       pathsSvg += `
-        <rect x="${centerX - pillW / 2}" y="${blockY + blockH - 9}" width="${pillW}" height="18" rx="9" fill="${headerPillBg}" stroke="${outerStroke}" stroke-width="1"/>
-        <text x="${centerX}" y="${blockY + blockH + 3}" text-anchor="middle" fill="${headerPillFg}" font-size="8.8" font-family="monospace" font-weight="700">${esc(headerPillText)}</text>
+        <rect x="${centerX - pillW / 2}" y="${blockY + blockH - 9}" width="${pillW}" height="18" rx="9" fill="${pillBg}" stroke="${outerStroke}" stroke-width="1"/>
+        <text x="${centerX}" y="${blockY + blockH + 3}" text-anchor="middle" fill="${pillFg}" font-size="8.6" font-family="monospace" font-weight="700">${esc(pillText)}</text>
       `;
       pathsSvg += `</g>`;
     });
 
-    const rightColor = isAttack ? (anyBreached ? '#ef4444' : '#10b981') : (anyOpenForUser ? '#10b981' : '#f59e0b');
-    const rightTitle = isAttack ? (anyBreached ? 'BREACHED!' : 'SAFE · BLOCKED') : (anyOpenForUser ? 'SPEND' : 'LOCKED');
-    const rightSub = isAttack ? (anyBreached ? 'Weak path opened' : 'All paths held') : (anyOpenForUser ? '1 Tx · Authorized' : 'No path open');
+    // Right-side Outcome Box(es): Single SPEND box normally; Dual (YOU vs ATTACKER) boxes during any attack!
+    let rightBoxesSvg = '';
+    if (!isAttack) {
+      const col = anyOwnerSpend ? '#10b981' : '#f59e0b';
+      const title = anyOwnerSpend ? 'YOU SPEND' : 'LOCKED';
+      const sub = anyOwnerSpend ? `${spendableCount} path${spendableCount === 1 ? '' : 's'} open` : 'Wait or no path';
+      rightBoxesSvg = `
+        <rect x="${endX}" y="${midY - 36}" width="118" height="72" rx="14" fill="#101826" stroke="${col}" stroke-width="2"/>
+        <text x="${endX + 59}" y="${midY - 4}" text-anchor="middle" fill="${col}" font-size="11" font-weight="700">${title}</text>
+        <text x="${endX + 59}" y="${midY + 14}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${sub}</text>
+      `;
+    } else {
+      const oCol = anyOwnerSpend ? '#10b981' : '#f59e0b';
+      const oTitle = anyOwnerSpend ? 'YOU: SPENDABLE' : 'YOU: LOCKED';
+      const oSub = anyOwnerSpend ? `${spendableCount} safe path${spendableCount === 1 ? '' : 's'}` : 'Wait / all tripped';
+
+      const aCol = anyBreached ? '#ef4444' : '#10b981';
+      const aFill = anyBreached ? '#281015' : '#0b2019';
+      const aTitle = anyBreached ? 'ATTACKER: STEALS!' : 'ATTACKER: BLOCKED';
+      const aSub = anyBreached ? 'Weak path breached' : 'All attacks stopped';
+
+      rightBoxesSvg = `
+        <rect x="${endX}" y="${ownerTargetY - 31}" width="122" height="62" rx="12" fill="#0d1e18" stroke="${oCol}" stroke-width="2"/>
+        <text x="${endX + 61}" y="${ownerTargetY - 4}" text-anchor="middle" fill="${oCol}" font-size="10" font-weight="700">${oTitle}</text>
+        <text x="${endX + 61}" y="${ownerTargetY + 13}" text-anchor="middle" fill="#94a3b8" font-size="9.2">${oSub}</text>
+
+        <rect x="${endX}" y="${attackTargetY - 31}" width="122" height="62" rx="12" fill="${aFill}" stroke="${aCol}" stroke-width="2"/>
+        <text x="${endX + 61}" y="${attackTargetY - 4}" text-anchor="middle" fill="${aCol}" font-size="10" font-weight="700">${aTitle}</text>
+        <text x="${endX + 61}" y="${attackTargetY + 13}" text-anchor="middle" fill="${anyBreached ? '#fca5a5' : '#94a3b8'}" font-size="9.2">${aSub}</text>
+      `;
+    }
+
+    // Crisp inline legend at top of SVG
+    const legendSvg = `
+      <g transform="translate(16, 16)">
+        <line x1="0" y1="7" x2="26" y2="7" stroke="#10b981" stroke-width="3.2" stroke-dasharray="6 4"/>
+        <text x="34" y="11" fill="#a7f3d0" font-size="10.5" font-weight="600">Your Spend Pipe</text>
+        ${isAttack ? `
+          <line x1="148" y1="7" x2="174" y2="7" stroke="#ef4444" stroke-width="3.2" stroke-dasharray="6 4"/>
+          <text x="182" y="11" fill="#fca5a5" font-size="10.5" font-weight="600">Attacker Pipe (stops at green bar if blocked)</text>
+        ` : `
+          <text x="148" y="11" fill="#64748b" font-size="10.5">Click any open Spend Path to preview spending through it</text>
+        `}
+      </g>
+    `;
 
     return `
       <div class="callout" style="font-size:12.5px;">
-        <strong>How Spend Paths Work:</strong> Each branch is an alternative <strong>Spend Path (OR)</strong>—you only need <em>one</em> path to spend in a single Bitcoin transaction. When a block is split by a <strong>dotted AND divider</strong>, it’s a <strong>Hybrid path</strong>: all sides inside that block must be satisfied together in the same transaction. Click any open path to select it.
+        <strong>How Spend Paths Work:</strong> Each branch is an alternative <strong>Spend Path (OR)</strong>. When a block is split by a <strong>dotted AND divider</strong>, it’s a <strong>Hybrid path</strong> (all sides required together in 1 transaction).
+        ${isAttack ? ' Top <strong class="text-emerald">green pipe</strong> shows whether <strong>you</strong> can still spend; bottom <strong class="text-rose">red pipe</strong> shows whether an <strong>attacker</strong> is blocked or breaks through.' : ''}
       </div>
       <div class="svg-stage">
         <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Spend paths diagram">
+          ${legendSvg}
           ${pathsSvg}
           <rect x="12" y="${midY - 36}" width="100" height="72" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
           <text x="62" y="${midY - 5}" text-anchor="middle" fill="#f7931a" font-size="11.5" font-weight="700">YOUR COIN</text>
           <text x="62" y="${midY + 13}" text-anchor="middle" fill="#94a3b8" font-size="10">1.00 BTC</text>
-
-          <rect x="${endX}" y="${midY - 36}" width="100" height="72" rx="14" fill="#101826" stroke="${rightColor}" stroke-width="2"/>
-          <text x="${endX + 50}" y="${midY - 4}" text-anchor="middle" fill="${rightColor}" font-size="10.5" font-weight="700">${rightTitle}</text>
-          <text x="${endX + 50}" y="${midY + 13}" text-anchor="middle" fill="#94a3b8" font-size="9.2">${rightSub}</text>
+          ${rightBoxesSvg}
         </svg>
       </div>
     `;
