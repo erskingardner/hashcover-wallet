@@ -148,7 +148,6 @@
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="8.5" y="14" width="7" height="7" rx="1.5"/><path d="M6.5 10v2.5h11V10"/><path d="M12 12.5V14"/></svg>
           </span>
           <span>Vault Studio</span>
-          <span class="nav-pill studio">New</span>
         </a>
         <a class="nav-item${isActive('send')}" href="${getHrefForView('send')}" data-view="send"${ariaCurr('send')}>
           <span class="nav-icon" aria-hidden="true">
