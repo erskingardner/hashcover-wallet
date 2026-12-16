@@ -2182,7 +2182,7 @@
             <input type="checkbox" data-studio-sit="fastCracked" ${sit.fastCracked ? 'checked' : ''} />
             <div>
               <div class="sit-toggle-title">${ui.devMode ? 'secp256k1 Broken' : 'Fast Lock Cracked'}</div>
-              <div class="sit-toggle-sub">Attacker can forge Fast Lock</div>
+              <div class="sit-toggle-sub">Attacker can forge secp256k1</div>
             </div>
           </label>
 
