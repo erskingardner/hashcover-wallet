@@ -6,11 +6,17 @@
 
   const C = global.HashCoverCrypto;
   const M = global.HashCoverMeta;
+  const R = global.HashCoverRoutes;
   const wallet = new global.HashCoverWallet();
 
+  let savedDevMode = false;
+  try {
+    savedDevMode = global.localStorage && global.localStorage.getItem('hashcover_dev_mode') === '1';
+  } catch (_) {}
+
   const ui = {
-    view: 'overview',
-    devMode: false, // Default OFF: pure plain-language consumer UX; toggle ON to inspect P2MR/SHRINCS/P-521/vBytes
+    view: R ? R.getInitialView() : 'overview',
+    devMode: savedDevMode, // Default OFF: pure plain-language consumer UX; toggle ON to inspect P2MR/SHRINCS/P-521/vBytes
     // Upgrade wizard state
     upgradeStep: 1,
     upgradeSelectedIds: [],
@@ -333,8 +339,18 @@
 
     $$('.net-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.network === s.network));
     $$('.threat-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.threat === s.threatLevel));
-    $$('.nav-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === ui.view));
-    $$('.tab-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === ui.view));
+    $$('.nav-item').forEach((el) => {
+      const on = el.dataset.view === ui.view;
+      el.classList.toggle('active', on);
+      if (on) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    });
+    $$('.tab-item').forEach((el) => {
+      const on = el.dataset.view === ui.view;
+      el.classList.toggle('active', on);
+      if (on) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    });
 
     const banner = $('#threat-banner');
     if (s.threatLevel === 'healthy') {
@@ -2277,10 +2293,24 @@
     bindViewEvents();
   }
 
-  function navigate(view) {
+  function navigate(view, opts = {}) {
+    const { push = true, scroll = true } = opts;
+    if (R && R.isFileProtocol && view !== ui.view) {
+      window.location.href = R.getHrefForView(view);
+      return;
+    }
     ui.view = view;
+    if (R) {
+      document.title = R.getTitleForView(view);
+      if (push && window.history && window.history.pushState) {
+        const targetHref = R.getHrefForView(view);
+        if (window.location.pathname !== targetHref) {
+          window.history.pushState({ view }, '', targetHref);
+        }
+      }
+    }
     render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function bindViewEvents() {
@@ -2796,9 +2826,23 @@
 
   // --- Global Chrome Events ---
   function initGlobalEvents() {
-    $$('.nav-item, .tab-item').forEach((btn) => {
-      btn.addEventListener('click', () => navigate(btn.dataset.view));
+    $$('.nav-item, .tab-item, .brand[data-view], .mobile-brand[data-view]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        if (R && R.isFileProtocol) return;
+        e.preventDefault();
+        navigate(el.dataset.view);
+      });
     });
+
+    window.addEventListener('popstate', () => {
+      if (!R) return;
+      navigate(R.getViewFromLocation(), { push: false });
+    });
+
+    if (R) {
+      document.title = R.getTitleForView(ui.view);
+    }
 
     $$('.net-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2816,6 +2860,9 @@
 
     const toggleDevMode = () => {
       ui.devMode = !ui.devMode;
+      try {
+        if (global.localStorage) global.localStorage.setItem('hashcover_dev_mode', ui.devMode ? '1' : '0');
+      } catch (_) {}
       showToast(ui.devMode ? 'Developer Details ON (showing P2MR, curves & vBytes)' : 'Plain-Language Mode ON');
       render();
     };
