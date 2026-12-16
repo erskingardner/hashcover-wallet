@@ -38,7 +38,8 @@
     studioSituation: {
       fastCracked: false,
       strongerCracked: false,
-      tripwireTriggered: false
+      tripwireTriggered: false,
+      stateLost: false
     },
     studioActiveDoorId: 'd1',
     studioFeeRate: 8,
@@ -1417,7 +1418,7 @@
   };
 
   function isStudioNormal(sit) {
-    return !sit.fastCracked && !sit.strongerCracked && !sit.tripwireTriggered;
+    return !sit.fastCracked && !sit.strongerCracked && !sit.tripwireTriggered && !sit.stateLost;
   }
 
   function evaluateStudioDoor(leaf, sit) {
@@ -1501,10 +1502,46 @@
     };
   }
 
-  function lockDisplayName(lk) {
+  function lockDisplayName(lk, stateLost = false) {
     if (lk === 'secp256k1') return ui.devMode ? 'secp256k1 (64 B)' : 'Fast Lock';
     if (lk === 'p521') return ui.devMode ? 'P-521 (132 B)' : 'Stronger Lock';
-    return ui.devMode ? 'SHRINCS (324 B)' : 'Quantum-Proof Lock';
+    if (stateLost) return ui.devMode ? 'SHRINCS Stateless (5,777 B)' : 'Quantum-Proof (Stateless)';
+    return ui.devMode ? 'SHRINCS Stateful (324 B)' : 'Quantum-Proof Lock';
+  }
+
+  function formatStudioPathFee(leaf, sit) {
+    if (!leaf.hasShrincs) {
+      const feeSats = leaf.vbytes * ui.studioFeeRate;
+      return {
+        primary: M.formatUsd(feeSats),
+        detail: ui.devMode ? `${leaf.vbytes} vB · ${leaf.sigBytes} B sig` : '',
+        vbytes: leaf.vbytes,
+        sigBytes: leaf.sigBytes,
+        modeLabel: ''
+      };
+    }
+    const statefulFee = leaf.vbytes * ui.studioFeeRate;
+    const statelessFee = leaf.statelessVbytes * ui.studioFeeRate;
+    if (sit.stateLost) {
+      return {
+        primary: `Stateless: ${M.formatUsd(statelessFee)}`,
+        detail: ui.devMode
+          ? `${leaf.statelessVbytes.toLocaleString()} vB · ${leaf.statelessSigBytes.toLocaleString()} B sig (Stateful: ${M.formatUsd(statefulFee)})`
+          : `Normal Stateful: ${M.formatUsd(statefulFee)}`,
+        vbytes: leaf.statelessVbytes,
+        sigBytes: leaf.statelessSigBytes,
+        modeLabel: 'Stateless'
+      };
+    }
+    return {
+      primary: `Stateful: ${M.formatUsd(statefulFee)}`,
+      detail: ui.devMode
+        ? `${leaf.vbytes} vB · ${leaf.sigBytes} B sig · Stateless: ${M.formatUsd(statelessFee)} (${leaf.statelessVbytes.toLocaleString()} vB)`
+        : `Stateless backup: ${M.formatUsd(statelessFee)}`,
+      vbytes: leaf.vbytes,
+      sigBytes: leaf.sigBytes,
+      modeLabel: 'Stateful'
+    };
   }
 
   function renderStudioDoorsLens(vault, sit) {
@@ -1539,7 +1576,7 @@
           const doorClass = ev.doorStatus === 'breached' ? 'breached'
             : (ev.doorStatus === 'tripped' || ev.doorStatus === 'held' ? 'held'
               : (isSelected ? 'opened' : (isShadowed ? 'shadowed' : '')));
-          const feeSats = leaf.vbytes * ui.studioFeeRate;
+          const feeInfo = formatStudioPathFee(leaf, sit);
 
           let statusPill = '';
           if (ev.doorStatus === 'breached') statusPill = '<span class="badge badge-rose">BREACHED</span>';
@@ -1552,10 +1589,10 @@
             <div class="vault-door ${doorClass}">
               <div class="door-header">
                 <div>
-                  <strong style="font-size:14px;">Door ${idx + 1}: ${esc(leaf.name)}</strong>
+                  <strong style="font-size:14px;">Spend Path ${idx + 1}: ${esc(leaf.name)}</strong>
                   <div class="text-muted" style="font-size:11.5px;margin-top:2px;">
-                    Fee: <strong class="mono text-emerald">${M.formatUsd(feeSats)}</strong>
-                    ${ui.devMode ? ` <span class="mono">(${leaf.vbytes} vB · ${leaf.sigBytes} B sig)</span>` : ''}
+                    Fee: <strong class="mono ${leaf.hasShrincs && sit.stateLost ? 'text-violet' : 'text-emerald'}">${esc(feeInfo.primary)}</strong>
+                    ${feeInfo.detail ? ` <span class="mono">(${esc(feeInfo.detail)})</span>` : ''}
                     ${leaf.tripwire ? ' · <span class="text-cyan">Tripwire</span>' : ''}
                   </div>
                 </div>
@@ -1565,7 +1602,7 @@
               <div class="deadbolt-stack">
                 ${ev.lockStates.map((ls, lIdx) => `
                   <div class="deadbolt-item ${ls.status}">
-                    <span><strong>${esc(lockDisplayName(ls.kind))}</strong></span>
+                    <span><strong>${esc(lockDisplayName(ls.kind, sit.stateLost))}</strong></span>
                     <span class="mono" style="font-size:10.5px;">${esc(ls.text)}</span>
                   </div>
                   ${lIdx < ev.lockStates.length - 1 ? '<div class="and-joiner">+ AND +</div>' : ''}
@@ -1633,8 +1670,8 @@
       const cells = [];
       ev.lockStates.forEach((ls) => {
         const isEcc = ls.kind === 'secp256k1' || ls.kind === 'p521';
-        let subTag = 'Hash-Based (PQ)';
-        let subColor = '#6ee7b7';
+        let subTag = sit.stateLost ? 'Stateless Backup · 5,777 B' : 'Stateful · 324 B (slot #0)';
+        let subColor = sit.stateLost ? '#c4b5fd' : '#6ee7b7';
         if (isEcc) {
           if (ls.hasTripwire) {
             subTag = sit.tripwireTriggered ? 'Tripwire: FIRED' : 'Tripwire: Armed';
@@ -1645,7 +1682,7 @@
           }
         }
         cells.push({
-          title: lockDisplayName(ls.kind),
+          title: lockDisplayName(ls.kind, sit.stateLost),
           status: ls.status,
           statusText: ls.shortBadge,
           subTag,
@@ -1723,12 +1760,13 @@
         pillBg = '#0f3628'; pillFg = '#6ee7b7';
       }
 
-      const feeSats = leaf.vbytes * ui.studioFeeRate;
+      const feeInfo = formatStudioPathFee(leaf, sit);
       const centerX = (pipeLeft + pipeRight) / 2;
+      const feeColor = leaf.hasShrincs && sit.stateLost ? '#c4b5fd' : '#6ee7b7';
 
       pathsSvg += `
         <text x="${centerX}" y="${blockY - 11}" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">
-          Spend Path ${i + 1}: ${esc(leaf.name)} · <tspan fill="#6ee7b7" font-family="monospace">${M.formatUsd(feeSats)}${ui.devMode ? ` (${leaf.vbytes} vB)` : ''}</tspan>
+          Spend Path ${i + 1}: ${esc(leaf.name)} · <tspan fill="${feeColor}" font-family="monospace">${esc(feeInfo.primary)}</tspan>${feeInfo.detail ? ` <tspan fill="#94a3b8" font-size="10" font-family="monospace">(${esc(feeInfo.detail)})</tspan>` : ''}
         </text>
       `;
 
@@ -1991,6 +2029,14 @@
             <div>
               <div class="sit-toggle-title">Tripwire Triggered</div>
               <div class="sit-toggle-sub">Locks off ECC on tripwired paths</div>
+            </div>
+          </label>
+
+          <label class="sit-toggle ${sit.stateLost ? 'amber-on' : ''}">
+            <input type="checkbox" data-studio-sit="stateLost" ${sit.stateLost ? 'checked' : ''} />
+            <div>
+              <div class="sit-toggle-title">${ui.devMode ? 'SHRINCS Stateless Mode' : 'Device State Lost (Seed Restore)'}</div>
+              <div class="sit-toggle-sub">5,777 B stateless vs 324 B stateful</div>
             </div>
           </label>
         </div>
@@ -2513,7 +2559,8 @@
         ui.studioSituation = {
           fastCracked: false,
           strongerCracked: false,
-          tripwireTriggered: false
+          tripwireTriggered: false,
+          stateLost: false
         };
         render();
       });

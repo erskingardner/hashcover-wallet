@@ -601,7 +601,9 @@
       const parts = [];
       const fullParts = [];
       let sigBytes = 0;
+      let statelessSigBytes = 0;
       let scriptBytes = 0;
+      const hasShrincs = locks.includes('shrincs');
 
       if (door.tripwire && (locks.includes('secp256k1') || locks.includes('p521'))) {
         if (locks.includes('secp256k1')) {
@@ -623,18 +625,21 @@
           parts.push(`<${secpPkHex.slice(0, 8)}… (32B)> ${op}`);
           fullParts.push(`<${secpPkHex}> ${op}`);
           sigBytes += 64;
+          statelessSigBytes += 64;
           scriptBytes += 34;
         } else if (lk === 'p521') {
           const op = isLast ? 'OP_CHECKSIG_P521' : 'OP_CHECKSIGVERIFY_P521';
           parts.push(`<${p521PkHex.slice(0, 8)}… (66B)> ${op}`);
           fullParts.push(`<${p521PkHex}> ${op}`);
           sigBytes += 132;
+          statelessSigBytes += 132;
           scriptBytes += 68;
         } else if (lk === 'shrincs') {
           const op = isLast ? 'OP_CHECKSHRINCS' : 'OP_CHECKSHRINCSVERIFY';
           parts.push(`<${shrincsPkHex.slice(0, 8)}… (48B)> ${op}`);
           fullParts.push(`<${shrincsPkHex}> ${op}`);
-          sigBytes += 324; // compact stateful slot #0
+          sigBytes += 324; // compact stateful slot #0 (324 B -> 548 B on subsequent uses)
+          statelessSigBytes += 5777; // stateless SPHINCS+ fallback (seed-only restore)
           scriptBytes += 50;
         }
       });
@@ -647,12 +652,14 @@
         id: door.id || `door-${idx + 1}`,
         name: door.name || `Path ${idx + 1}`,
         locks,
+        hasShrincs,
         tripwire: Boolean(door.tripwire),
         leafVersion: 0xc0,
         leafVersionHex: '0xc0',
         scriptAsm,
         fullScriptAsm,
         sigBytes,
+        statelessSigBytes,
         scriptBytes,
         leafHash: bytesToHex(hash),
         leafHashBytes: hash
@@ -717,6 +724,9 @@
       const witnessBytes = 2 + leaf.sigBytes + leaf.scriptBytes + controlBlockBytes + 4;
       const weight = baseBytes * 4 + witnessBytes;
       const vbytes = Math.ceil(weight / 4);
+      const statelessWitnessBytes = 2 + leaf.statelessSigBytes + leaf.scriptBytes + controlBlockBytes + 4;
+      const statelessWeight = baseBytes * 4 + statelessWitnessBytes;
+      const statelessVbytes = Math.ceil(statelessWeight / 4);
       return {
         ...leaf,
         proofSteps,
@@ -724,7 +734,10 @@
         controlBlockBytes,
         witnessBytes,
         weight,
-        vbytes
+        vbytes,
+        statelessWitnessBytes,
+        statelessWeight,
+        statelessVbytes
       };
     });
 
