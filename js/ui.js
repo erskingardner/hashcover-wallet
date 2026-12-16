@@ -38,6 +38,7 @@
     studioSituation: {
       fastCracked: false,
       strongerCracked: false,
+      quantumCracked: false,
       tripwireTriggered: false,
       stateLost: false
     },
@@ -1419,16 +1420,19 @@
   };
 
   function isStudioNormal(sit) {
-    return !sit.fastCracked && !sit.strongerCracked && !sit.tripwireTriggered && !sit.stateLost;
+    return !sit.fastCracked && !sit.strongerCracked && !sit.quantumCracked && !sit.tripwireTriggered && !sit.stateLost;
   }
 
   function evaluateStudioDoor(leaf, sit) {
-    const isAttack = sit.fastCracked || sit.strongerCracked;
+    const isAttack = sit.fastCracked || sit.strongerCracked || sit.quantumCracked;
 
     const lockStates = leaf.locks.map((lk) => {
       const isEcc = lk === 'secp256k1' || lk === 'p521';
       const hasTripwire = Boolean(leaf.tripwire && isEcc);
-      const isCracked = (lk === 'secp256k1' && sit.fastCracked) || (lk === 'p521' && sit.strongerCracked);
+      const isCracked =
+        (lk === 'secp256k1' && sit.fastCracked) ||
+        (lk === 'p521' && sit.strongerCracked) ||
+        (lk === 'shrincs' && sit.quantumCracked);
 
       if (sit.tripwireTriggered && hasTripwire) {
         return {
@@ -1562,7 +1566,7 @@
   }
 
   function renderStudioDoorsLens(vault, sit) {
-    const isAttack = sit.fastCracked || sit.strongerCracked;
+    const isAttack = sit.fastCracked || sit.strongerCracked || sit.quantumCracked;
     const evals = vault.leaves.map((leaf) => ({ leaf, ev: evaluateStudioDoor(leaf, sit) }));
     const anyBreached = evals.some((x) => x.ev.doorStatus === 'breached');
     const activeId = ui.studioActiveDoorId;
@@ -1643,7 +1647,7 @@
   }
 
   function renderStudioFlowLens(vault, sit) {
-    const isAttack = sit.fastCracked || sit.strongerCracked;
+    const isAttack = sit.fastCracked || sit.strongerCracked || sit.quantumCracked;
     const evals = vault.leaves.map((leaf) => ({ leaf, ev: evaluateStudioDoor(leaf, sit) }));
 
     // Auto-select an open spendable path if the currently highlighted path is closed (e.g., tripwired or time-locked)
@@ -2054,6 +2058,16 @@
             </div>
           </label>
 
+          <label class="sit-toggle ${sit.quantumCracked ? 'danger-on' : ''}">
+            <input type="checkbox" data-studio-sit="quantumCracked" ${sit.quantumCracked ? 'checked' : ''} />
+            <div>
+              <div class="sit-toggle-title">${ui.devMode ? 'SHRINCS Broken' : 'Quantum Lock Cracked'}</div>
+              <div class="sit-toggle-sub">Attacker can forge SHRINCS</div>
+            </div>
+          </label>
+        </div>
+
+        <div class="situation-toggles situation-toggles-2">
           <label class="sit-toggle ${sit.tripwireTriggered ? 'cyan-on' : ''}">
             <input type="checkbox" data-studio-sit="tripwireTriggered" ${sit.tripwireTriggered ? 'checked' : ''} />
             <div>
@@ -2602,6 +2616,7 @@
         ui.studioSituation = {
           fastCracked: false,
           strongerCracked: false,
+          quantumCracked: false,
           tripwireTriggered: false,
           stateLost: false
         };
