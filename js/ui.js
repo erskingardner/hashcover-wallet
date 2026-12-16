@@ -1834,18 +1834,22 @@
     // Right-side Outcome Box(es): Single SPEND box normally; Dual (YOU vs ATTACKER) boxes during any attack!
     let rightBoxesSvg = '';
     if (!isAttack) {
-      const col = anyOwnerSpend ? '#10b981' : '#f59e0b';
+      const col = anyOwnerSpend ? '#10b981' : '#ef4444';
+      const fill = anyOwnerSpend ? '#101826' : '#281015';
       const title = anyOwnerSpend ? 'YOU SPEND' : 'LOCKED';
-      const sub = anyOwnerSpend ? `${spendableCount} path${spendableCount === 1 ? '' : 's'} open` : 'Wait or no path';
+      const sub = anyOwnerSpend ? `${spendableCount} path${spendableCount === 1 ? '' : 's'} open` : 'No path';
+      const subCol = anyOwnerSpend ? '#94a3b8' : '#fca5a5';
       rightBoxesSvg = `
-        <rect x="${endX}" y="${midY - 36}" width="118" height="72" rx="14" fill="#101826" stroke="${col}" stroke-width="2"/>
+        <rect x="${endX}" y="${midY - 36}" width="118" height="72" rx="14" fill="${fill}" stroke="${col}" stroke-width="2"/>
         <text x="${endX + 59}" y="${midY - 4}" text-anchor="middle" fill="${col}" font-size="11" font-weight="700">${title}</text>
-        <text x="${endX + 59}" y="${midY + 14}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${sub}</text>
+        <text x="${endX + 59}" y="${midY + 14}" text-anchor="middle" fill="${subCol}" font-size="9.5">${sub}</text>
       `;
     } else {
-      const oCol = anyOwnerSpend ? '#10b981' : '#f59e0b';
-      const oTitle = anyOwnerSpend ? 'YOU: SPENDABLE' : 'YOU: LOCKED';
-      const oSub = anyOwnerSpend ? `${spendableCount} safe path${spendableCount === 1 ? '' : 's'}` : 'Wait / all tripped';
+      const oCol = anyOwnerSpend ? '#10b981' : '#ef4444';
+      const oFill = anyOwnerSpend ? '#0d1e18' : '#281015';
+      const oTitle = anyOwnerSpend ? 'YOU: SPENDABLE' : 'LOCKED';
+      const oSub = anyOwnerSpend ? `${spendableCount} safe path${spendableCount === 1 ? '' : 's'}` : 'No path';
+      const oSubCol = anyOwnerSpend ? '#94a3b8' : '#fca5a5';
 
       const aCol = anyBreached ? '#ef4444' : '#10b981';
       const aFill = anyBreached ? '#281015' : '#0b2019';
@@ -1853,9 +1857,9 @@
       const aSub = anyBreached ? 'Weak path breached' : 'All attacks stopped';
 
       rightBoxesSvg = `
-        <rect x="${endX}" y="${ownerTargetY - 31}" width="122" height="62" rx="12" fill="#0d1e18" stroke="${oCol}" stroke-width="2"/>
+        <rect x="${endX}" y="${ownerTargetY - 31}" width="122" height="62" rx="12" fill="${oFill}" stroke="${oCol}" stroke-width="2"/>
         <text x="${endX + 61}" y="${ownerTargetY - 4}" text-anchor="middle" fill="${oCol}" font-size="10" font-weight="700">${oTitle}</text>
-        <text x="${endX + 61}" y="${ownerTargetY + 13}" text-anchor="middle" fill="#94a3b8" font-size="9.2">${oSub}</text>
+        <text x="${endX + 61}" y="${ownerTargetY + 13}" text-anchor="middle" fill="${oSubCol}" font-size="9.2">${oSub}</text>
 
         <rect x="${endX}" y="${attackTargetY - 31}" width="122" height="62" rx="12" fill="${aFill}" stroke="${aCol}" stroke-width="2"/>
         <text x="${endX + 61}" y="${attackTargetY - 4}" text-anchor="middle" fill="${aCol}" font-size="10" font-weight="700">${aTitle}</text>
