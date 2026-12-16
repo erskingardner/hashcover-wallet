@@ -30,7 +30,7 @@
       isP2MR: true,
       accent: '#10b981',
       feeTier: 'Lowest fees today, with two stronger backup locks built in',
-      userSummary: 'Best for most people. Keeps your everyday fees as low as standard Bitcoin today, while adding both a Stronger Lock and a Quantum-Proof backup lock underneath.',
+      userSummary: 'Best for most people. Keeps your everyday fees as low as standard Bitcoin today, while adding both Stronger ECC and a Quantum-Proof backup lock underneath.',
       devSummary: 'Witness v2 P2MR Merkle root (all leaves version 0xc0) with OP_CHECKSIG (secp256k1, 64 B), OP_CHECKSIG_P521 (P-521, 132 B), and OP_CHECKSHRINCS (SHRINCS, 324–5,777 B).'
     },
     'p2mr-p521-shrincs': {
@@ -45,7 +45,7 @@
       isP2MR: true,
       accent: '#06b6d4',
       feeTier: 'Slightly higher everyday fees (~1.3×), drops older standard lock',
-      userSummary: 'Retires today’s older standard lock completely. Uses a Stronger Lock for affordable everyday spending, backed by a Quantum-Proof lock.',
+      userSummary: 'Retires today’s older standard lock completely. Uses Stronger ECC for affordable everyday spending, backed by a Quantum-Proof lock.',
       devSummary: 'Witness v2 P2MR (leaf version 0xc0) with OP_CHECKSIG_P521 (secp521r1) + OP_CHECKSHRINCS. Zero secp256k1 exposure.'
     },
     'p2mr-secp-shrincs': {
@@ -126,7 +126,7 @@
       userShort: 'Tripwire: Staged',
       devTitle: 'secp256k1 Canary Tripwire Only',
       devShort: 'Tripwire: secp256k1',
-      userDesc: 'Only turns off today’s standard elliptic-curve lock if it’s ever proven compromised, stepping your wallet onto your Stronger Lock and Quantum-Proof backup.',
+      userDesc: 'Only turns off Current ECC if it’s ever proven compromised, stepping your wallet onto Stronger ECC and your Quantum-Proof backup.',
       devDesc: 'Single-stage opt-in tripwire guarding only the secp256k1 leaf; P-521 and SHRINCS stay enabled.'
     },
     'none': {
@@ -385,7 +385,7 @@
       {
         txid: C.sha256Hex('utxo-p2mr-p521-shrincs'),
         direction: 'sent',
-        label: 'Sent Payment (Stronger Lock)',
+        label: 'Sent Payment (Stronger ECC)',
         amountSats: 12000000,
         feeSats: 1032,
         feeRate: 6,
@@ -395,7 +395,7 @@
         witnessBytes: 312,
         sigBytes: P521_SIG_BYTES,
         spendPath: 'p521',
-        spendPathUserLabel: 'Stronger Lock',
+        spendPathUserLabel: 'Stronger ECC',
         spendPathLabel: 'P-521 (secp521r1 · 132 B sig)',
         opcodeUsed: 'OP_CHECKSIG_P521',
         leafVersion: '0xc0',
@@ -427,7 +427,7 @@
         witnessBytes: 66,
         sigBytes: 64,
         spendPath: 'secp256k1',
-        spendPathUserLabel: 'Standard Fast Lock',
+        spendPathUserLabel: 'Current ECC',
         spendPathLabel: 'Taproot Key Path (64 B Schnorr)',
         opcodeUsed: 'Taproot Key Path',
         leafVersion: '—',
@@ -810,14 +810,14 @@
         paths.push({
           id: 'secp256k1',
           tier: 'secp256k1',
-          userLabel: tripped ? 'Standard Lock (Auto-Locked Off)' : 'Fast & Low-Fee',
+          userLabel: tripped ? 'Current ECC (Tripwire Off)' : 'Current ECC',
           userDesc: tripped
-            ? 'Safely disabled by your Auto-Lock switch. Pick Stronger or Quantum-Proof instead.'
-            : (exposed ? 'Broken in this simulation — avoid using this lock!' : 'Lowest network fee — standard Bitcoin lock for everyday spending.'),
+            ? 'Disabled by your Tripwire. Pick Stronger ECC or Quantum-Proof instead.'
+            : (exposed ? 'Broken in this simulation — avoid using this lock!' : 'Lowest network fee — Bitcoin’s current elliptic-curve lock for everyday spending.'),
           devLabel: tripped
             ? 'secp256k1 Leaf — TRIPWIRE DISABLED'
             : (utxo.outputType === 'p2tr' ? 'Taproot Key Path (secp256k1 · 64 B)' : 'secp256k1 Schnorr Leaf (64 B)'),
-          shortLabel: 'Fast & Low-Fee',
+          shortLabel: 'Current ECC',
           devShortLabel: 'secp256k1 (64 B)',
           disabled: tripped,
           warning: exposed ? 'Broken in simulation — use Quantum-Proof lock to move funds safely.' : null,
@@ -837,14 +837,14 @@
         paths.push({
           id: 'p521',
           tier: 'p521',
-          userLabel: tripped ? 'Stronger Lock (Auto-Locked Off)' : 'Stronger Lock',
+          userLabel: tripped ? 'Stronger ECC (Tripwire Off)' : 'Stronger ECC',
           userDesc: tripped
-            ? 'Safely disabled by your Full Auto-Lock switch. Use your Quantum-Proof Lock.'
-            : (exposed ? 'Broken in Full Emergency simulation — use Quantum-Proof Lock.' : 'Much harder to crack than standard Bitcoin, with only a tiny fee bump.'),
+            ? 'Disabled by your Full Tripwire. Use your Quantum-Proof Lock.'
+            : (exposed ? 'Broken in Full Emergency simulation — use Quantum-Proof Lock.' : 'Stronger 521-bit elliptic curve — much harder to crack than Current ECC with only a tiny fee bump.'),
           devLabel: tripped
             ? 'P-521 Leaf — FULL ECC TRIPWIRE DISABLED'
             : 'P-521 Curve Leaf (secp521r1 · 132 B)',
-          shortLabel: 'Stronger Lock',
+          shortLabel: 'Stronger ECC',
           devShortLabel: 'P-521 (132 B)',
           disabled: tripped,
           warning: exposed ? 'Broken in Full Emergency — move funds using Quantum-Proof Lock.' : null,

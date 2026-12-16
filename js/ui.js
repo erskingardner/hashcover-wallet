@@ -190,10 +190,10 @@
       }
 
       const friendlyLeafTitle = leaf.kind === 'secp256k1'
-        ? (ui.devMode ? 'secp256k1 Leaf (0xc0 · OP_CHECKSIG)' : 'Fast & Low-Fee Lock (secp256k1)')
+        ? (ui.devMode ? 'secp256k1 Leaf (0xc0 · OP_CHECKSIG)' : 'Current ECC (secp256k1)')
         : (leaf.kind === 'p521'
-            ? (ui.devMode ? 'P-521 Leaf (0xc0 · OP_CHECKSIG_P521)' : 'Stronger Lock (P-521)')
-            : (ui.devMode ? 'SHRINCS Leaf (0xc0 · OP_CHECKSHRINCS)' : 'Quantum-Proof Lock (SHRINCS)'));
+            ? (ui.devMode ? 'P-521 Leaf (0xc0 · OP_CHECKSIG_P521)' : 'Stronger ECC (P-521)')
+            : (ui.devMode ? 'SHRINCS Leaf (0xc0 · OP_CHECKSHRINCS)' : 'Quantum-Proof (SHRINCS)'));
 
       return `
         <div class="merkle-node ${nodeClass}">
@@ -226,15 +226,15 @@
     const baseBytes = 10 + inputCount * 41 + 43 + 43;
     const rows = [
       {
-        userName: 'Fast & Low-Fee',
+        userName: 'Current ECC',
         devName: 'secp256k1 (64 B)',
         badge: 'badge-slate',
         vbytes: Math.ceil((baseBytes * 4 + 2 + inputCount * (64 + 38 + 65 + 4)) / 4),
         protection: 'Standard today',
-        whenUsed: 'Everyday spending while Bitcoin’s standard lock is healthy.'
+        whenUsed: 'Everyday spending while Bitcoin’s current elliptic-curve cryptography is healthy.'
       },
       {
-        userName: 'Stronger Lock',
+        userName: 'Stronger ECC',
         devName: 'P-521 (132 B · OP_CHECKSIG_P521)',
         badge: 'badge-cyan',
         vbytes: Math.ceil((baseBytes * 4 + 2 + inputCount * (132 + 72 + 65 + 4)) / 4),
@@ -688,7 +688,7 @@
               <div class="callout rose">
                 <div class="badge badge-rose" style="margin-bottom:6px;">What It Does NOT Guarantee</div>
                 <div style="font-size:12.5px;">
-                  <strong>A secret, well-funded early attacker:</strong> If someone quietly compromises ${hasSecp ? 'today’s standard lock' : 'the Stronger Lock'} before defenders can prove it on Bitcoin (or before the network activates the tripwire), <strong>the tripwire hasn’t fired yet</strong> and that lock is still open. For savings you want completely insulated, use a <strong>Maximum Quantum Vault</strong>.
+                  <strong>A secret, well-funded early attacker:</strong> If someone quietly compromises ${hasSecp ? 'Current ECC' : 'Stronger ECC'} before defenders can prove it on Bitcoin (or before the network activates the tripwire), <strong>the tripwire hasn’t fired yet</strong> and that lock is still open. For savings you want completely insulated, use a <strong>Maximum Quantum Vault</strong>.
                 </div>
               </div>
               <div class="callout ${ui.upgradeTripwire === 'none' ? 'amber' : 'cyan'}">
@@ -981,8 +981,8 @@
 
               <div class="weight-bar-group">
                 ${[
-                  { key: 'secp256k1', label: ui.devMode ? 'secp256k1 (64 B)' : 'Fast & Low-Fee', color: '#94a3b8', data: est.comparisons.secp256k1 },
-                  { key: 'p521', label: ui.devMode ? 'P-521 (132 B)' : 'Stronger Lock', color: 'var(--cyan)', data: est.comparisons.p521 },
+                  { key: 'secp256k1', label: ui.devMode ? 'secp256k1 (64 B)' : 'Current ECC', color: '#94a3b8', data: est.comparisons.secp256k1 },
+                  { key: 'p521', label: ui.devMode ? 'P-521 (132 B)' : 'Stronger ECC', color: 'var(--cyan)', data: est.comparisons.p521 },
                   { key: 'shrincs-stateful', label: ui.devMode ? 'SHRINCS Stateful (324 B)' : 'Quantum-Proof Lock', color: 'var(--emerald)', data: est.comparisons.shrincsStateful },
                   { key: 'shrincs-stateless', label: ui.devMode ? 'SHRINCS Stateless (5,777 B)' : 'Emergency Seed Backup', color: 'var(--violet)', data: est.comparisons.shrincsStateless }
                 ].map((row) => {
@@ -1257,8 +1257,8 @@
               <tr>
                 <th>Coin</th>
                 <th>Tripwire Setting</th>
-                <th>${ui.devMode ? 'secp256k1' : 'Fast Lock'}</th>
-                <th>${ui.devMode ? 'P-521' : 'Stronger Lock'}</th>
+                <th>${ui.devMode ? 'secp256k1' : 'Current ECC'}</th>
+                <th>${ui.devMode ? 'P-521' : 'Stronger ECC'}</th>
                 <th>${ui.devMode ? 'SHRINCS' : 'Quantum-Proof'}</th>
                 <th>Result</th>
               </tr>
@@ -1384,33 +1384,33 @@
   // --- VIEW: VAULT STUDIO (3-ZONE VISUAL PLAYGROUND) ---
   const STUDIO_PRESETS = {
     'hybrid-and': {
-      label: 'Hybrid (Fast + Stronger) + Quantum',
-      desc: 'Path 1 is a single Hybrid lock requiring BOTH Fast & Stronger signatures together (with Tripwire armed), while Path 2 is a Quantum-Proof fallback.',
+      label: 'Hybrid (Current ECC + Stronger ECC) + Quantum',
+      desc: 'Path 1 is a single Hybrid lock requiring BOTH Current ECC & Stronger ECC signatures together (with Tripwire armed), while Path 2 is a Quantum-Proof fallback.',
       doors: [
         { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], tripwire: true },
         { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], tripwire: false }
       ]
     },
     'three-tier': {
-      label: '3-Path Ladder (Fast / Stronger / Quantum)',
-      desc: 'Three alternative Spend Paths stepping from Fast → Stronger → Quantum-Proof, with Tripwires armed on both ECC paths.',
+      label: '3-Path Ladder (Current ECC / Stronger ECC / Quantum)',
+      desc: 'Three alternative Spend Paths stepping from Current ECC → Stronger ECC → Quantum-Proof, with Tripwires armed on both ECC paths.',
       doors: [
-        { id: 'd1', name: 'Fast Path (Tripwire)', locks: ['secp256k1'], tripwire: true },
-        { id: 'd2', name: 'Stronger Path (Tripwire)', locks: ['p521'], tripwire: true },
+        { id: 'd1', name: 'Current ECC Path (Tripwire)', locks: ['secp256k1'], tripwire: true },
+        { id: 'd2', name: 'Stronger ECC Path (Tripwire)', locks: ['p521'], tripwire: true },
         { id: 'd3', name: 'Quantum-Proof Path', locks: ['shrincs'], tripwire: false }
       ]
     },
     'minimal-hybrid': {
-      label: 'Minimal HashCover (Fast OR Quantum)',
-      desc: 'Simplest opt-in setup: cheap Fast Lock everyday path (no Tripwire) paired directly with a Quantum-Proof backup path.',
+      label: 'Minimal HashCover (Current ECC OR Quantum)',
+      desc: 'Simplest opt-in setup: cheap Current ECC everyday path (no Tripwire) paired directly with a Quantum-Proof backup path.',
       doors: [
-        { id: 'd1', name: 'Fast Everyday Path', locks: ['secp256k1'], tripwire: false },
+        { id: 'd1', name: 'Current ECC Everyday Path', locks: ['secp256k1'], tripwire: false },
         { id: 'd2', name: 'Quantum-Proof Backup', locks: ['shrincs'], tripwire: false }
       ]
     },
     'paranoid-dual': {
-      label: 'Defense-in-Depth (Stronger + Quantum)',
-      desc: 'Path 1 requires BOTH Stronger & Quantum-Proof signatures together; Path 2 is a Quantum-only fallback (zero secp256k1).',
+      label: 'Defense-in-Depth (Stronger ECC + Quantum)',
+      desc: 'Path 1 requires BOTH Stronger ECC & Quantum-Proof signatures together; Path 2 is a Quantum-only fallback (zero secp256k1).',
       doors: [
         { id: 'd1', name: 'Hybrid Defense Vault', locks: ['p521', 'shrincs'], tripwire: false },
         { id: 'd2', name: 'Quantum-Only Fallback', locks: ['shrincs'], tripwire: false }
@@ -1504,8 +1504,8 @@
   }
 
   function lockDisplayName(lk, stateLost = false) {
-    if (lk === 'secp256k1') return ui.devMode ? 'secp256k1 (64 B)' : 'Fast Lock';
-    if (lk === 'p521') return ui.devMode ? 'P-521 (132 B)' : 'Stronger Lock';
+    if (lk === 'secp256k1') return ui.devMode ? 'secp256k1 (64 B)' : 'Current ECC';
+    if (lk === 'p521') return ui.devMode ? 'P-521 (132 B)' : 'Stronger ECC';
     if (stateLost) return ui.devMode ? 'SHRINCS Stateless (5,777 B)' : 'Quantum-Proof (Stateless)';
     return ui.devMode ? 'SHRINCS Stateful (324 B)' : 'Quantum-Proof Lock';
   }
@@ -2004,10 +2004,10 @@
                 <div style="font-size:12.5px;font-weight:600;">Path ${idx + 1}</div>
                 <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
                   <button class="lock-chip ${door.locks.includes('secp256k1') ? 'on' : ''}" data-studio-toggle-lock="${esc(door.id)}:secp256k1">
-                    ${door.locks.includes('secp256k1') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG (secp)' : 'Fast Lock'}
+                    ${door.locks.includes('secp256k1') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG (secp)' : 'Current ECC'}
                   </button>
                   <button class="lock-chip ${door.locks.includes('p521') ? 'on-cyan' : ''}" data-studio-toggle-lock="${esc(door.id)}:p521">
-                    ${door.locks.includes('p521') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG_P521' : 'Stronger Lock'}
+                    ${door.locks.includes('p521') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG_P521' : 'Stronger ECC'}
                   </button>
                   <button class="lock-chip ${door.locks.includes('shrincs') ? 'on-violet' : ''}" data-studio-toggle-lock="${esc(door.id)}:shrincs">
                     ${door.locks.includes('shrincs') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSHRINCS' : 'Quantum-Proof'}
@@ -2041,7 +2041,7 @@
           <label class="sit-toggle ${sit.fastCracked ? 'danger-on' : ''}">
             <input type="checkbox" data-studio-sit="fastCracked" ${sit.fastCracked ? 'checked' : ''} />
             <div>
-              <div class="sit-toggle-title">${ui.devMode ? 'secp256k1 Broken' : 'Fast Lock Cracked'}</div>
+              <div class="sit-toggle-title">${ui.devMode ? 'secp256k1 Broken' : 'Current ECC Cracked'}</div>
               <div class="sit-toggle-sub">Attacker can forge secp256k1</div>
             </div>
           </label>
@@ -2049,7 +2049,7 @@
           <label class="sit-toggle ${sit.strongerCracked ? 'danger-on' : ''}">
             <input type="checkbox" data-studio-sit="strongerCracked" ${sit.strongerCracked ? 'checked' : ''} />
             <div>
-              <div class="sit-toggle-title">${ui.devMode ? 'P-521 Broken' : 'Stronger Lock Cracked'}</div>
+              <div class="sit-toggle-title">${ui.devMode ? 'P-521 Broken' : 'Stronger ECC Cracked'}</div>
               <div class="sit-toggle-sub">Attacker can forge P-521</div>
             </div>
           </label>
