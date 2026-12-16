@@ -25,8 +25,8 @@
     upgradeFeeRate: 6,
     upgradeIncludeProtected: false,
     // Receive builder state
-    receiveType: 'p2mr-tri',
-    receiveLastPqType: 'p2mr-tri',
+    receiveType: 'p2mr-hybrid-ecc',
+    receiveLastPqType: 'p2mr-hybrid-ecc',
     receiveLastStdType: 'p2tr',
     receiveTripwire: 'all-ecc',
     receiveLabel: '',
@@ -128,6 +128,8 @@
 
   function getOutputBadgeClass(outputType) {
     switch (outputType) {
+      case 'p2mr-hybrid-ecc': return 'badge-emerald';
+      case 'p2mr-triple': return 'badge-violet';
       case 'p2mr-tri': return 'badge-emerald';
       case 'p2mr-p521-shrincs': return 'badge-cyan';
       case 'p2mr-secp-shrincs': return 'badge-violet';
@@ -1387,13 +1389,13 @@
 
   // --- VIEW 4: RECEIVE ---
   function buildReceivePreviewDoors(outputType, tripwire) {
+    const twArmed = tripwire !== 'none';
     const twSecp = tripwire === 'secp256k1' || tripwire === 'all-ecc';
     const twP521 = tripwire === 'all-ecc';
-    if (outputType === 'p2mr-tri') {
+    if (outputType === 'p2mr-hybrid-ecc') {
       return [
-        { id: 'r1', name: 'Current ECC Path', locks: ['secp256k1'], tripwire: twSecp },
-        { id: 'r2', name: 'Stronger ECC Path', locks: ['p521'], tripwire: twP521 },
-        { id: 'r3', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+        { id: 'r1', name: 'Hybrid ECC Path', locks: ['secp256k1', 'p521'], tripwire: twArmed },
+        { id: 'r2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ];
     }
     if (outputType === 'p2mr-p521-shrincs') {
@@ -1402,15 +1404,27 @@
         { id: 'r2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ];
     }
-    if (outputType === 'p2mr-secp-shrincs') {
+    if (outputType === 'p2mr-triple') {
       return [
-        { id: 'r1', name: 'Current ECC Path', locks: ['secp256k1'], tripwire: twSecp },
-        { id: 'r2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+        { id: 'r1', name: 'Triple-Bagged Hybrid Path', locks: ['secp256k1', 'p521', 'shrincs'], tripwire: false }
       ];
     }
     if (outputType === 'p2mr-pure') {
       return [
         { id: 'r1', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+      ];
+    }
+    if (outputType === 'p2mr-tri') {
+      return [
+        { id: 'r1', name: 'Current ECC Path', locks: ['secp256k1'], tripwire: twSecp },
+        { id: 'r2', name: 'Stronger ECC Path', locks: ['p521'], tripwire: twP521 },
+        { id: 'r3', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
+      ];
+    }
+    if (outputType === 'p2mr-secp-shrincs') {
+      return [
+        { id: 'r1', name: 'Current ECC Path', locks: ['secp256k1'], tripwire: twSecp },
+        { id: 'r2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ];
     }
     return [
@@ -1419,43 +1433,62 @@
   }
 
   function getReceiveVaultInfo(outputType, tripwire) {
+    const hasTwArmed = tripwire !== 'none';
     const hasTwSecp = tripwire === 'secp256k1' || tripwire === 'all-ecc';
     const hasTwP521 = tripwire === 'all-ecc';
-    if (outputType === 'p2mr-tri') {
+    if (outputType === 'p2mr-hybrid-ecc') {
       return {
         paths: [
-          { label: hasTwSecp ? 'Current ECC · Tripwire' : 'Current ECC', tone: hasTwSecp ? 'cyan' : '' },
-          { label: hasTwP521 ? 'Stronger ECC · Tripwire' : 'Stronger ECC', tone: hasTwP521 ? 'cyan' : '' },
-          { label: 'Quantum-Proof (Stateful / Stateless)', tone: 'pq' }
+          { label: hasTwArmed ? 'Hybrid ECC (Current + Stronger) · Tripwire' : 'Hybrid ECC (Current + Stronger)', tone: hasTwArmed ? 'cyan' : '' },
+          { label: 'Quantum Path (Stateful / Stateless)', tone: 'pq' }
         ],
-        costNote: 'Everyday spends stay low (~$0.90 at 8 sat/vB); Quantum-Proof fallback is ~$1.60.'
+        costNote: 'Path 1 signs Current ECC + Stronger ECC together (~$1.79 at 8 sat/vB); Quantum Path is ~$1.92 (Stateful).'
       };
     }
     if (outputType === 'p2mr-p521-shrincs') {
       return {
         paths: [
           { label: hasTwP521 ? 'Stronger ECC · Tripwire' : 'Stronger ECC', tone: hasTwP521 ? 'cyan' : '' },
-          { label: 'Quantum-Proof (Stateful / Stateless)', tone: 'pq' }
+          { label: 'Quantum Path (Stateful / Stateless)', tone: 'pq' }
         ],
-        costNote: 'Skips Current ECC completely. Everyday Stronger ECC spends are ~$1.10; Quantum-Proof is ~$1.60.'
+        costNote: 'Skips Current ECC completely. Everyday Stronger ECC spends are ~$1.59; Quantum Path is ~$1.92 (Stateful).'
+      };
+    }
+    if (outputType === 'p2mr-triple') {
+      return {
+        paths: [
+          { label: 'Current ECC + Stronger ECC + Quantum-Proof (ALL 3)', tone: 'pq' },
+          { label: 'Zero Tripwire Needed', tone: 'pq' }
+        ],
+        costNote: 'Requires all 3 locks together on every spend—survives any 1 or 2 cryptographic schemes breaking (ECC or Quantum).'
+      };
+    }
+    if (outputType === 'p2mr-pure') {
+      return {
+        paths: [
+          { label: 'Quantum Path Only (No ECC)', tone: 'pq' },
+          { label: 'Zero Tripwire Needed', tone: 'pq' }
+        ],
+        costNote: 'Zero elliptic-curve attack surface—even against a secret early break. Spends are ~$1.60 (Stateful).'
+      };
+    }
+    if (outputType === 'p2mr-tri') {
+      return {
+        paths: [
+          { label: hasTwSecp ? 'Current ECC · Tripwire' : 'Current ECC', tone: hasTwSecp ? 'cyan' : '' },
+          { label: hasTwP521 ? 'Stronger ECC · Tripwire' : 'Stronger ECC', tone: hasTwP521 ? 'cyan' : '' },
+          { label: 'Quantum Path (Stateful / Stateless)', tone: 'pq' }
+        ],
+        costNote: 'Everyday spends stay low (~$0.90 at 8 sat/vB); Quantum Path fallback is ~$1.92.'
       };
     }
     if (outputType === 'p2mr-secp-shrincs') {
       return {
         paths: [
           { label: hasTwSecp ? 'Current ECC · Tripwire' : 'Current ECC', tone: hasTwSecp ? 'cyan' : '' },
-          { label: 'Quantum-Proof (Stateful / Stateless)', tone: 'pq' }
+          { label: 'Quantum Path (Stateful / Stateless)', tone: 'pq' }
         ],
-        costNote: 'Minimal 2-path HashCover vault: low-fee Current ECC today + Quantum-Proof backup.'
-      };
-    }
-    if (outputType === 'p2mr-pure') {
-      return {
-        paths: [
-          { label: 'Quantum-Proof Only (No ECC)', tone: 'pq' },
-          { label: 'Zero Tripwire Needed', tone: 'pq' }
-        ],
-        costNote: 'Zero elliptic-curve attack surface—even against a secret early break. Spends are ~$1.60 (Stateful).'
+        costNote: 'Minimal 2-path HashCover vault: low-fee Current ECC today + Quantum Path backup.'
       };
     }
     if (outputType === 'p2tr') {
@@ -1474,7 +1507,7 @@
     const s = wallet.state;
     const hrp = s.network === 'mainnet' ? 'bc' : 'tb';
     const isP2MR = M.OUTPUT_TYPE_META[ui.receiveType].isP2MR;
-    const showTripwire = isP2MR && ui.receiveType !== 'p2mr-pure';
+    const showTripwire = isP2MR && ui.receiveType !== 'p2mr-pure' && ui.receiveType !== 'p2mr-triple';
     const effectiveTripwire = showTripwire ? ui.receiveTripwire : 'none';
 
     if (ui.receivePreviewIndex === null) {
@@ -1505,32 +1538,32 @@
     const vaultInfo = getReceiveVaultInfo(ui.receiveType, effectiveTripwire);
     const pqOptions = [
       {
-        id: 'p2mr-tri',
-        title: ui.devMode ? '3-Path P2MR (secp256k1 + P-521 + SHRINCS)' : 'Balanced Vault',
+        id: 'p2mr-hybrid-ecc',
+        title: ui.devMode ? 'Hybrid ECC + Quantum ((secp256k1 ∧ P-521) ∨ SHRINCS)' : 'Hybrid ECC + Quantum',
         badge: 'Recommended',
         badgeCls: 'badge-emerald',
-        desc: 'Current ECC + Stronger ECC + Quantum-Proof. Low everyday fees with full protection.'
+        desc: 'Path 1 requires BOTH Current ECC (secp256k1) & Stronger ECC (P-521) together; Path 2 is a Quantum Path fallback.'
       },
       {
         id: 'p2mr-p521-shrincs',
-        title: ui.devMode ? '2-Path P2MR (P-521 + SHRINCS)' : 'Stronger ECC + Quantum Vault',
+        title: ui.devMode ? 'Stronger ECC + Quantum (P-521 ∨ SHRINCS)' : 'Stronger ECC + Quantum',
         badge: 'No Current ECC',
         badgeCls: 'badge-cyan',
-        desc: 'Stronger 521-bit ECC for everyday spends plus a Quantum-Proof backup.'
+        desc: 'Path 1 uses Stronger ECC (P-521) for everyday spends; Path 2 is a Quantum Path fallback.'
       },
       {
-        id: 'p2mr-secp-shrincs',
-        title: ui.devMode ? '2-Path P2MR (secp256k1 + SHRINCS)' : 'Simple Hybrid Vault',
-        badge: 'Minimal',
+        id: 'p2mr-triple',
+        title: ui.devMode ? 'Triple-Bagged (secp256k1 ∧ P-521 ∧ SHRINCS)' : 'Triple-Bagged',
+        badge: 'All 3 Required',
         badgeCls: 'badge-violet',
-        desc: 'Minimal HashCover setup: Current ECC paired directly with a Quantum-Proof backup.'
+        desc: 'Single Hybrid path requiring Current ECC + Stronger ECC + Quantum-Proof signed together. Survives any 1 or 2 breaks.'
       },
       {
         id: 'p2mr-pure',
-        title: ui.devMode ? 'Pure P2MR (OP_CHECKSHRINCS only)' : 'Cold Quantum-Only Vault',
+        title: ui.devMode ? 'Cold Quantum-Only (OP_CHECKSHRINCS only)' : 'Cold Quantum-Only',
         badge: 'Zero ECC',
         badgeCls: 'badge-emerald',
-        desc: 'Quantum-Proof only. No elliptic-curve keys at all—ideal for long-term cold storage.'
+        desc: 'Single Quantum Path only. Zero elliptic-curve keys—ideal for long-term cold storage.'
       }
     ];
 
@@ -1554,14 +1587,9 @@
     const tripwireChoices = [
       {
         id: 'all-ecc',
-        title: 'Full Tripwire',
-        sub: ui.devMode ? 'Guards secp256k1 & P-521' : 'Guards all ECC paths'
+        title: 'Tripwire Armed',
+        sub: ui.devMode ? 'Guards ECC path if proven broken' : 'Locks off ECC path if broken'
       },
-      ...(ui.receiveType !== 'p2mr-p521-shrincs' ? [{
-        id: 'secp256k1',
-        title: 'Staged Tripwire',
-        sub: ui.devMode ? 'Guards secp256k1 only' : 'Guards Current ECC only'
-      }] : []),
       {
         id: 'none',
         title: 'No Tripwire',
@@ -2075,36 +2103,33 @@
   // --- VIEW: VAULT STUDIO (3-ZONE VISUAL PLAYGROUND) ---
   const STUDIO_PRESETS = {
     'hybrid-and': {
-      label: 'Hybrid (Current ECC + Stronger ECC) + Quantum',
-      desc: 'Path 1 is a single Hybrid lock requiring BOTH Current ECC & Stronger ECC signatures together (with Tripwire armed), while Path 2 is a Quantum-Proof fallback.',
+      label: 'Hybrid ECC + Quantum',
+      desc: 'Path 1 requires BOTH Current ECC (secp256k1) & Stronger ECC (P-521) together (with Tripwire armed); Path 2 is a Quantum Path fallback.',
       doors: [
-        { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], tripwire: true },
+        { id: 'd1', name: 'Hybrid ECC Path', locks: ['secp256k1', 'p521'], tripwire: true },
         { id: 'd2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ]
     },
-    'three-tier': {
-      label: '3-Path Ladder (Current ECC / Stronger ECC / Quantum)',
-      desc: 'Three alternative Spend Paths stepping from Current ECC → Stronger ECC → Quantum-Proof, with Tripwires armed on both ECC paths.',
+    'stronger-quantum': {
+      label: 'Stronger ECC + Quantum',
+      desc: 'Path 1 uses Stronger ECC (P-521, with Tripwire armed) for everyday spending; Path 2 is a Quantum Path fallback (no secp256k1).',
       doors: [
-        { id: 'd1', name: 'Current ECC Path (Tripwire)', locks: ['secp256k1'], tripwire: true },
-        { id: 'd2', name: 'Stronger ECC Path (Tripwire)', locks: ['p521'], tripwire: true },
-        { id: 'd3', name: 'Quantum-Proof Path', locks: ['shrincs'], tripwire: false }
+        { id: 'd1', name: 'Stronger ECC Path', locks: ['p521'], tripwire: true },
+        { id: 'd2', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ]
     },
-    'minimal-hybrid': {
-      label: 'Minimal HashCover (Current ECC OR Quantum)',
-      desc: 'Simplest opt-in setup: cheap Current ECC everyday path (no Tripwire) paired directly with a Quantum-Proof backup path.',
+    'triple-bagged': {
+      label: 'Triple-Bagged (All Three Hybrid)',
+      desc: 'Single Spend Path requiring Current ECC + Stronger ECC + Quantum-Proof signed together. Survives any 1 or 2 schemes breaking (ECC or Quantum).',
       doors: [
-        { id: 'd1', name: 'Current ECC Everyday Path', locks: ['secp256k1'], tripwire: false },
-        { id: 'd2', name: 'Quantum-Proof Backup', locks: ['shrincs'], tripwire: false }
+        { id: 'd1', name: 'Triple-Bagged Hybrid Path', locks: ['secp256k1', 'p521', 'shrincs'], tripwire: false }
       ]
     },
-    'paranoid-dual': {
-      label: 'Defense-in-Depth (Stronger ECC + Quantum)',
-      desc: 'Path 1 requires BOTH Stronger ECC & Quantum-Proof signatures together; Path 2 is a Quantum-only fallback (zero secp256k1).',
+    'cold-quantum': {
+      label: 'Cold Quantum-Only',
+      desc: 'Single Quantum Path only (SHRINCS). Zero elliptic-curve keys—immune even to a secret early ECC break.',
       doors: [
-        { id: 'd1', name: 'Hybrid Defense Vault', locks: ['p521', 'shrincs'], tripwire: false },
-        { id: 'd2', name: 'Quantum-Only Fallback', locks: ['shrincs'], tripwire: false }
+        { id: 'd1', name: 'Quantum Path', locks: ['shrincs'], tripwire: false }
       ]
     }
   };
@@ -3362,13 +3387,19 @@
     if (btnRecvOpenStudio) {
       btnRecvOpenStudio.addEventListener('click', () => {
         const isP2MR = M.OUTPUT_TYPE_META[ui.receiveType].isP2MR;
-        const effTw = isP2MR && ui.receiveType !== 'p2mr-pure' ? ui.receiveTripwire : 'none';
+        const effTw = isP2MR && ui.receiveType !== 'p2mr-pure' && ui.receiveType !== 'p2mr-triple' ? ui.receiveTripwire : 'none';
+        const presetMap = {
+          'p2mr-hybrid-ecc': effTw !== 'none' ? 'hybrid-and' : 'custom',
+          'p2mr-p521-shrincs': effTw !== 'none' ? 'stronger-quantum' : 'custom',
+          'p2mr-triple': 'triple-bagged',
+          'p2mr-pure': 'cold-quantum'
+        };
         ui.studioDoors = buildReceivePreviewDoors(ui.receiveType, effTw).map((d, idx) => ({
           ...d,
           id: `d${idx + 1}`,
           locks: [...d.locks]
         }));
-        ui.studioPreset = 'custom';
+        ui.studioPreset = presetMap[ui.receiveType] || 'custom';
         ui.studioActiveDoorId = ui.studioDoors[0].id;
         ui.studioCoinBtc = ui.receiveDepositBtc || 0.25;
         navigate('studio');
@@ -3416,7 +3447,7 @@
     if (btnFaucet) {
       btnFaucet.addEventListener('click', () => {
         const isP2MR = M.OUTPUT_TYPE_META[ui.receiveType].isP2MR;
-        const effTw = isP2MR && ui.receiveType !== 'p2mr-pure' ? ui.receiveTripwire : 'none';
+        const effTw = isP2MR && ui.receiveType !== 'p2mr-pure' && ui.receiveType !== 'p2mr-triple' ? ui.receiveTripwire : 'none';
         let rec = wallet.state.generatedAddresses.find(
           (a) =>
             a.keyIndex === ui.receivePreviewIndex &&

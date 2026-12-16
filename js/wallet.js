@@ -18,6 +18,36 @@
   const ECDSA_SIG_BYTES = 72;
 
   const OUTPUT_TYPE_META = {
+    'p2mr-hybrid-ecc': {
+      id: 'p2mr-hybrid-ecc',
+      userName: 'Hybrid ECC + Quantum',
+      userBadge: 'Hybrid ECC + Quantum',
+      devName: 'P2MR Hybrid ECC + SHRINCS ((secp256k1 ∧ P-521) ∨ SHRINCS)',
+      devBadge: 'P2MR v2 · Hybrid ECC',
+      compactName: 'Hybrid ECC + Quantum',
+      badge: 'Hybrid ECC + Quantum',
+      witnessVersion: 2,
+      isP2MR: true,
+      accent: '#10b981',
+      feeTier: 'Low everyday fees (both ECC curves together), plus Quantum Path fallback',
+      userSummary: 'Path 1 requires both Current ECC and Stronger ECC together (with optional Tripwire), paired with a Quantum Path fallback.',
+      devSummary: 'Witness v2 P2MR (leaf 0xc0): Leaf 1 = OP_CHECKSIGVERIFY (secp256k1) + OP_CHECKSIG_P521 (P-521); Leaf 2 = OP_CHECKSHRINCS.'
+    },
+    'p2mr-triple': {
+      id: 'p2mr-triple',
+      userName: 'Triple-Bagged',
+      userBadge: 'Triple-Bagged',
+      devName: 'P2MR Triple-Bagged (secp256k1 ∧ P-521 ∧ SHRINCS)',
+      devBadge: 'P2MR v2 · Triple Hybrid',
+      compactName: 'Triple-Bagged',
+      badge: 'Triple-Bagged',
+      witnessVersion: 2,
+      isP2MR: true,
+      accent: '#8b5cf6',
+      feeTier: 'Requires all 3 locks together on every spend — survives any 1 or 2 breaks',
+      userSummary: 'Single Spend Path requiring Current ECC, Stronger ECC, and Quantum-Proof signed together. Even if ECC or Quantum breaks, your vault still holds.',
+      devSummary: 'Single-leaf Witness v2 P2MR (leaf 0xc0) requiring secp256k1 + P-521 + SHRINCS signatures simultaneously.'
+    },
     'p2mr-tri': {
       id: 'p2mr-tri',
       userName: 'Balanced Protection',
@@ -626,8 +656,8 @@
       const threat = this.state.threatLevel;
       const tripwire = utxo.tripwire || 'none';
       const isP2MR = OUTPUT_TYPE_META[utxo.outputType].isP2MR;
-      const hasSecp = ['p2mr-tri', 'p2mr-secp-shrincs', 'p2tr', 'p2wpkh'].includes(utxo.outputType);
-      const hasP521 = ['p2mr-tri', 'p2mr-p521-shrincs'].includes(utxo.outputType);
+      const hasSecp = ['p2mr-tri', 'p2mr-hybrid-ecc', 'p2mr-triple', 'p2mr-secp-shrincs', 'p2tr', 'p2wpkh'].includes(utxo.outputType);
+      const hasP521 = ['p2mr-tri', 'p2mr-hybrid-ecc', 'p2mr-triple', 'p2mr-p521-shrincs'].includes(utxo.outputType);
       const hasShrincs = isP2MR;
 
       const secpBroken = threat === 'secret-attack' || threat === 'secp256k1-broken' || threat === 'all-ecc-broken';
@@ -640,8 +670,18 @@
       const secpTripped = secpBrakeFired && (tripwire === 'secp256k1' || tripwire === 'all-ecc');
       const p521Tripped = p521BrakeFired && tripwire === 'all-ecc';
 
-      const secpExposed = hasSecp && secpBroken && !secpTripped;
-      const p521Exposed = hasP521 && p521Broken && !p521Tripped;
+      let secpExposed = hasSecp && secpBroken && !secpTripped;
+      let p521Exposed = hasP521 && p521Broken && !p521Tripped;
+      if (utxo.outputType === 'p2mr-hybrid-ecc') {
+        // Hybrid AND path only breaks if BOTH secp256k1 AND P-521 are broken and untripped
+        const bothBrokenUntripped = secpBroken && p521Broken && !secpTripped && !p521Tripped;
+        secpExposed = bothBrokenUntripped;
+        p521Exposed = bothBrokenUntripped;
+      } else if (utxo.outputType === 'p2mr-triple') {
+        // Triple-Bagged requires SHRINCS too — ECC breaks alone never expose it
+        secpExposed = false;
+        p521Exposed = false;
+      }
 
       let status = 'safe';
       let badgeLabel = 'Quantum-Ready';
@@ -693,6 +733,13 @@
         devReason = p521Tripped
           ? 'Full ECC tripwire disabled secp256k1 & P-521 leaves. Only OP_CHECKSHRINCS remains valid.'
           : 'secp256k1 tripwire fired! Vulnerable 256-bit leaf disabled; P-521 & SHRINCS remain valid.';
+      } else if (utxo.outputType === 'p2mr-triple') {
+        status = 'safe';
+        badgeLabel = 'Triple-Bagged Vault';
+        devBadgeLabel = 'Triple Hybrid (All 3 AND)';
+        badgeClass = 'badge-violet';
+        userReason = 'Requires Current ECC, Stronger ECC, and Quantum-Proof together—immune to any single or dual scheme break.';
+        devReason = 'Single-leaf P2MR requiring secp256k1 + P-521 + SHRINCS simultaneously.';
       } else if (utxo.outputType === 'p2mr-pure') {
         status = 'safe';
         badgeLabel = 'Quantum-Only Vault';
@@ -900,7 +947,81 @@
         });
       };
 
-      if (utxo.outputType === 'p2mr-tri') {
+      const addHybridEccPath = () => {
+        const tripped = evalRes.secpTripped || evalRes.p521Tripped;
+        const exposed = evalRes.secpExposed && evalRes.p521Exposed;
+        paths.push({
+          id: 'hybrid-ecc',
+          tier: 'p521',
+          userLabel: tripped ? 'Hybrid ECC (Tripwire Off)' : 'Hybrid ECC (Current + Stronger)',
+          userDesc: tripped
+            ? 'Disabled by your Tripwire. Use your Quantum Path instead.'
+            : (exposed ? 'Both ECC curves broken in this simulation — use Quantum Path.' : 'Signs Current ECC and Stronger ECC together in 1 transaction.'),
+          devLabel: tripped
+            ? 'Hybrid ECC Leaf — TRIPWIRE DISABLED'
+            : 'Hybrid ECC Leaf (secp256k1 + P-521 · 196 B)',
+          shortLabel: 'Hybrid ECC',
+          devShortLabel: 'secp256k1 + P-521 (196 B)',
+          disabled: tripped,
+          warning: exposed ? 'Both ECC curves broken — spend via Quantum Path.' : null,
+          reason: tripped ? 'Tripwire disabled the Hybrid ECC path.' : null,
+          sigBytes: SCHNORR_SIG_BYTES + P521_SIG_BYTES,
+          quantumSafe: false,
+          opcode: 'OP_CHECKSIGVERIFY + OP_CHECKSIG_P521',
+          leafVersion: '0xc0',
+          scriptBytes: utxo.tripwire && utxo.tripwire !== 'none' ? 110 : 102,
+          controlBlockBytes: controlBytes
+        });
+      };
+
+      const addTriplePaths = () => {
+        const statefulAvailable = key && !key.stateLost && key.stateIndex < key.maxCompactSlots;
+        const statefulSig = statefulAvailable ? getStatefulSigBytes(key.stateIndex) : STATELESS_SIG_BYTES;
+        paths.push({
+          id: 'triple-stateful',
+          tier: 'shrincs-stateful',
+          userLabel: statefulAvailable ? 'Triple-Bagged (Stateful)' : 'Triple-Bagged (State Lost)',
+          userDesc: statefulAvailable
+            ? 'Signs Current ECC, Stronger ECC, and Quantum-Proof (Stateful) together.'
+            : 'Device lost its stateful key tracker — use Triple-Bagged (Stateless) below.',
+          devLabel: statefulAvailable
+            ? `Triple Hybrid Stateful (secp + P-521 + SHRINCS #${key.stateIndex} · ${SCHNORR_SIG_BYTES + P521_SIG_BYTES + statefulSig} B)`
+            : 'Triple Hybrid Stateful (Unavailable — State Lost)',
+          shortLabel: 'Triple-Bagged (Stateful)',
+          devShortLabel: `Triple Stateful (${SCHNORR_SIG_BYTES + P521_SIG_BYTES + statefulSig} B)`,
+          disabled: !statefulAvailable,
+          reason: !statefulAvailable ? 'Device state lost — use Triple-Bagged (Stateless).' : null,
+          sigBytes: SCHNORR_SIG_BYTES + P521_SIG_BYTES + statefulSig,
+          quantumSafe: true,
+          opcode: 'OP_CHECKSIGVERIFY + OP_CHECKSIG_P521 + OP_CHECKSHRINCS',
+          leafVersion: '0xc0',
+          scriptBytes: 152,
+          controlBlockBytes: controlBytes
+        });
+        paths.push({
+          id: 'triple-stateless',
+          tier: 'shrincs-stateless',
+          userLabel: 'Triple-Bagged (Stateless)',
+          userDesc: 'Signs Current ECC, Stronger ECC, and Quantum-Proof (Stateless seed fallback) together.',
+          devLabel: `Triple Hybrid Stateless (secp + P-521 + SPHINCS+ · ${SCHNORR_SIG_BYTES + P521_SIG_BYTES + STATELESS_SIG_BYTES} B)`,
+          shortLabel: 'Triple-Bagged (Stateless)',
+          devShortLabel: `Triple Stateless (${(SCHNORR_SIG_BYTES + P521_SIG_BYTES + STATELESS_SIG_BYTES).toLocaleString()} B)`,
+          disabled: false,
+          sigBytes: SCHNORR_SIG_BYTES + P521_SIG_BYTES + STATELESS_SIG_BYTES,
+          quantumSafe: true,
+          opcode: 'OP_CHECKSIGVERIFY + OP_CHECKSIG_P521 + OP_CHECKSHRINCS',
+          leafVersion: '0xc0',
+          scriptBytes: 152,
+          controlBlockBytes: controlBytes
+        });
+      };
+
+      if (utxo.outputType === 'p2mr-hybrid-ecc') {
+        addHybridEccPath();
+        addShrincsPaths();
+      } else if (utxo.outputType === 'p2mr-triple') {
+        addTriplePaths();
+      } else if (utxo.outputType === 'p2mr-tri') {
         addSecpPath();
         addP521Path();
         addShrincsPaths();
@@ -910,6 +1031,13 @@
       } else if (utxo.outputType === 'p2mr-secp-shrincs') {
         addSecpPath();
         addShrincsPaths();
+      } else if (utxo.outputType === 'p2mr-triple') {
+        status = 'safe';
+        badgeLabel = 'Triple-Bagged Vault';
+        devBadgeLabel = 'Triple Hybrid (All 3 AND)';
+        badgeClass = 'badge-violet';
+        userReason = 'Requires Current ECC, Stronger ECC, and Quantum-Proof together—immune to any single or dual scheme break.';
+        devReason = 'Single-leaf P2MR requiring secp256k1 + P-521 + SHRINCS simultaneously.';
       } else if (utxo.outputType === 'p2mr-pure') {
         addShrincsPaths();
       } else if (utxo.outputType === 'p2tr') {
@@ -1045,7 +1173,7 @@
     createReceiveAddress(outputType, label, tripwire = 'all-ecc') {
       const C = global.HashCoverCrypto;
       const keyIndex = this.state.nextKeyIndex++;
-      const normalizedTripwire = outputType === 'p2mr-pure' || !OUTPUT_TYPE_META[outputType].isP2MR
+      const normalizedTripwire = outputType === 'p2mr-pure' || outputType === 'p2mr-triple' || !OUTPUT_TYPE_META[outputType].isP2MR
         ? 'none'
         : tripwire;
 
@@ -1177,7 +1305,7 @@
 
       for (const { utxo, path } of est.resolvedPaths) {
         const key = utxo.shrincsKeyId ? this.getShrincsKey(utxo.shrincsKeyId) : null;
-        if (key && path.id === 'shrincs-stateful') {
+        if (key && (path.id === 'shrincs-stateful' || path.id === 'triple-stateful')) {
           const usedIdx = key.stateIndex;
           key.usedSlots.push({
             index: usedIdx,
@@ -1188,7 +1316,15 @@
           key.stateIndex = usedIdx + 1;
         }
 
-        if (path.id === 'shrincs-stateful') {
+        if (path.id === 'triple-stateful' || path.id === 'triple-stateless') {
+          witnessStack.push(`<SCHNORR_SIG (64 B)> <P521_SIG (132 B)> <SHRINCS_${path.id === 'triple-stateful' ? 'STATEFUL' : 'STATELESS'}_SIG>`);
+          witnessStack.push(`<32B_SECP> OP_CHECKSIGVERIFY <66B_P521> OP_CHECKSIG_P521 OP_VERIFY <48B_SHRINCS> OP_CHECKSHRINCS (${path.scriptBytes} bytes)`);
+          witnessStack.push(`<CONTROL_BLOCK leaf_ver=0xc0 (${path.controlBlockBytes} bytes)>`);
+        } else if (path.id === 'hybrid-ecc') {
+          witnessStack.push(`<SCHNORR_SIG (64 bytes)> <P521_SIG (132 bytes)>`);
+          witnessStack.push(`<32B_SECP_PK> OP_CHECKSIGVERIFY <66B_P521_PK> OP_CHECKSIG_P521 (${path.scriptBytes} bytes)`);
+          witnessStack.push(`<CONTROL_BLOCK leaf_ver=0xc0 (${path.controlBlockBytes} bytes)>`);
+        } else if (path.id === 'shrincs-stateful') {
           witnessStack.push(`<SHRINCS_STATEFUL_SIG (${path.sigBytes} bytes, SHA-256 XMSS)>`);
           witnessStack.push(`<48B_SHRINCS_PK> OP_CHECKSHRINCS (${path.scriptBytes} bytes)`);
           witnessStack.push(`<CONTROL_BLOCK leaf_ver=0xc0 (${path.controlBlockBytes} bytes)>`);

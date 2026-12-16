@@ -352,6 +352,79 @@
       quantumSafe: false
     };
 
+    if (outputType === 'p2mr-hybrid-ecc') {
+      // 2-leaf P2MR: (secp256k1 AND P-521) OR SHRINCS
+      const hybridGuard = tripwire !== 'none'
+        ? (tripwire === 'all-ecc'
+            ? 'OP_TRIPWIRE_SECP256K1_UNTRIPPED OP_VERIFY OP_TRIPWIRE_P521_UNTRIPPED OP_VERIFY '
+            : 'OP_TRIPWIRE_SECP256K1_UNTRIPPED OP_VERIFY ')
+        : '';
+      const hybridEccLeaf = {
+        id: 'hybrid-ecc',
+        label: 'Hybrid ECC Leaf (secp256k1 + P-521)',
+        kind: 'hybrid-ecc',
+        leafVersion: 0xc0,
+        leafVersionHex: '0xc0',
+        sigScheme: 'Hybrid secp256k1 + P-521 (AND)',
+        tripwireGuarded: Boolean(hybridGuard),
+        scriptAsm: `${hybridGuard}<${secpPkHex.slice(0, 10)}… (32B)> OP_CHECKSIGVERIFY <${p521PkHex.slice(0, 10)}… (66B)> OP_CHECKSIG_P521`,
+        fullScriptAsm: `${hybridGuard}<${secpPkHex}> OP_CHECKSIGVERIFY <${p521PkHex}> OP_CHECKSIG_P521`,
+        quantumSafe: false
+      };
+      const leaves = [hybridEccLeaf, shrincsLeaf];
+      const tree = buildP2MRTree(leaves);
+      const address = encodeSegwitAddress(hrp, 2, tree.merkleRootBytes);
+      return {
+        outputType,
+        witnessVersion: 2,
+        hrp,
+        address,
+        tripwire,
+        programHex: tree.merkleRoot,
+        merkleRoot: tree.merkleRoot,
+        shrincsPkHex,
+        p521PkHex,
+        secpPkHex,
+        hasKeyPath: false,
+        tree,
+        descriptor: `p2mr(${tripwire !== 'none' ? `tripwire(${tripwire}), ` : ''}{and(pk_secp(${secpPkHex.slice(0, 10)}…), pk_p521(${p521PkHex.slice(0, 10)}…)), shrincs(${shrincsPkHex.slice(0, 10)}…)})`
+      };
+    }
+
+    if (outputType === 'p2mr-triple') {
+      // Single-leaf P2MR: secp256k1 AND P-521 AND SHRINCS (Triple-Bagged)
+      const tripleLeaf = {
+        id: 'triple',
+        label: 'Triple-Bagged Leaf (secp256k1 + P-521 + SHRINCS)',
+        kind: 'triple',
+        leafVersion: 0xc0,
+        leafVersionHex: '0xc0',
+        sigScheme: 'Triple Hybrid (secp256k1 + P-521 + SHRINCS)',
+        tripwireGuarded: false,
+        scriptAsm: `<${secpPkHex.slice(0, 8)}… (32B)> OP_CHECKSIGVERIFY <${p521PkHex.slice(0, 8)}… (66B)> OP_CHECKSIG_P521 OP_VERIFY <${shrincsPkHex.slice(0, 8)}… (48B)> OP_CHECKSHRINCS`,
+        fullScriptAsm: `<${secpPkHex}> OP_CHECKSIGVERIFY <${p521PkHex}> OP_CHECKSIG_P521 OP_VERIFY <${shrincsPkHex}> OP_CHECKSHRINCS`,
+        quantumSafe: true
+      };
+      const leaves = [tripleLeaf];
+      const tree = buildP2MRTree(leaves);
+      const address = encodeSegwitAddress(hrp, 2, tree.merkleRootBytes);
+      return {
+        outputType,
+        witnessVersion: 2,
+        hrp,
+        address,
+        tripwire: 'none',
+        programHex: tree.merkleRoot,
+        merkleRoot: tree.merkleRoot,
+        shrincsPkHex,
+        p521PkHex,
+        secpPkHex,
+        hasKeyPath: false,
+        tree,
+        descriptor: `p2mr(and(pk_secp(${secpPkHex.slice(0, 10)}…), pk_p521(${p521PkHex.slice(0, 10)}…), shrincs(${shrincsPkHex.slice(0, 10)}…)))`
+      };
+    }
+
     if (outputType === 'p2mr-tri') {
       // 3-leaf P2MR: secp256k1 + P-521 + SHRINCS (with optional opt-in tripwire on ECC leaves)
       const leaves = [secpLeaf, p521Leaf, shrincsLeaf];
