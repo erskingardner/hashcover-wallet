@@ -32,6 +32,7 @@
     receiveLabel: '',
     receiveDepositBtc: 0.25,
     receivePreviewIndex: null,
+    receiveRecipeOpen: false,
     activeReceiveRecord: null,
     // Send state
     sendSelectedUtxoIds: [],
@@ -1535,133 +1536,193 @@
       }
     ];
 
+    const activePqOpt = pqOptions.find((o) => o.id === ui.receiveType) || pqOptions[0];
+
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Receive Bitcoin</h1>
-          <p class="page-subtitle">Share your ready-to-use address below, or customize its Spend Paths and Tripwire in real time</p>
+          <p class="page-subtitle">Pick an address type, customize your vault and label, then share or test your live address below</p>
         </div>
       </div>
 
-      <div class="receive-layout">
-        <!-- Left / Top Hero: Ready-to-Share Live Address -->
-        <section class="card receive-hero-card">
+      <div class="receive-stack">
+        <!-- 1. Address Type -->
+        <section class="studio-section">
+          <div class="studio-section-header">
+            <h2 class="studio-section-title">
+              <span class="studio-step-num">1</span>
+              <span>Address Type</span>
+            </h2>
+          </div>
+
           <div class="receive-mode-tabs" role="tablist" aria-label="Address format family">
             <button type="button" class="receive-mode-tab ${isP2MR ? 'active' : ''}" data-receive-family="pq" role="tab" aria-selected="${isP2MR ? 'true' : 'false'}">
               <span class="receive-mode-tab-title">
                 <span>Quantum-Ready</span>
                 <span class="badge badge-emerald">${hrp}1z…</span>
               </span>
-              <span class="receive-mode-tab-sub">Recommended · HashCover P2MR</span>
+              <span class="receive-mode-tab-sub">Recommended · HashCover P2MR with Quantum-Proof backup</span>
             </button>
             <button type="button" class="receive-mode-tab ${!isP2MR ? 'active standard-active' : ''}" data-receive-family="std" role="tab" aria-selected="${!isP2MR ? 'true' : 'false'}">
               <span class="receive-mode-tab-title">
                 <span>Standard Bitcoin</span>
                 <span class="badge badge-slate">${hrp}1p / ${hrp}1q</span>
               </span>
-              <span class="receive-mode-tab-sub">If sender doesn’t support ${hrp}1z yet</span>
+              <span class="receive-mode-tab-sub">Use if the sender or exchange doesn’t support ${hrp}1z yet</span>
             </button>
-          </div>
-
-          <div class="receive-qr-stage">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;">
-              <strong style="font-size:15px;">${esc(displayTitle)}</strong>
-              <span class="badge ${getOutputBadgeClass(previewOut.outputType)}">${esc(typeBadge(previewOut.outputType))}</span>
-              ${effectiveTripwire !== 'none' ? `<span class="badge badge-cyan">${esc(tripwireShort(effectiveTripwire))}</span>` : ''}
-              ${ui.devMode ? `<span class="badge badge-slate">Witness v${previewOut.witnessVersion}</span>` : ''}
-            </div>
-
-            <div class="receive-qr-frame">
-              ${C.generateQrSvg(previewOut.address, M.OUTPUT_TYPE_META[previewOut.outputType].accent)}
-            </div>
-
-            ${renderCopyAddressBox(previewOut.address, '0')}
-
-            <div class="receive-paths-strip" aria-label="Spend paths included in this address">
-              ${vaultInfo.paths.map((p) => `<span class="receive-path-chip ${p.tone}">${esc(p.label)}</span>`).join('')}
-            </div>
-
-            <div class="text-muted" style="font-size:12px;max-width:440px;">
-              ${esc(vaultInfo.costNote)}
-            </div>
-
-            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-generate-addr">
-                ↻ Generate Fresh Address
-              </button>
-              ${!isP2MR ? `<button type="button" class="btn btn-ghost btn-sm" data-receive-family="pq">Switch back to Quantum-Ready (${hrp}1z)</button>` : ''}
-            </div>
-          </div>
-
-          <!-- Simulated Deposit Bar -->
-          <div class="receive-deposit-bar">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span style="font-size:12px;font-weight:600;color:#fdba74;">Test Deposit:</span>
-              ${[0.05, 0.25, 1].map((amt) => `
-                <button type="button" class="coin-preset-btn ${ui.receiveDepositBtc === amt ? 'active' : ''}" data-receive-deposit-amt="${amt}">${amt} BTC</button>
-              `).join('')}
-            </div>
-            <button type="button" class="btn btn-btc btn-sm" id="btn-faucet-fund">
-              + Simulate +${ui.receiveDepositBtc} BTC
-            </button>
-          </div>
-
-          <div class="text-muted" style="font-size:11.5px;">
-            Deposits here are simulated locally in your browser. For real signet coins, try <a href="https://faucet.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">faucet.shrincsnet.com</a> &amp; <a href="https://mempool.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">mempool.shrincsnet.com</a>.
           </div>
         </section>
 
-        <!-- Right Column: Live Vault Configuration & Recent Addresses -->
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <section class="card">
-            <div class="send-step-head" style="margin-bottom:10px;">
-              <div>
-                <h2 class="card-title">${isP2MR ? 'Customize Quantum-Ready Vault' : 'Standard Bitcoin Format'}</h2>
-                <div class="card-subtitle">Changes update your live address &amp; QR code immediately</div>
-              </div>
-            </div>
+        <!-- 2. Customize Vault / Format & Label -->
+        <section class="studio-section">
+          <div class="studio-section-header">
+            <h2 class="studio-section-title">
+              <span class="studio-step-num">2</span>
+              <span>${isP2MR ? 'Customize Quantum-Ready Vault' : 'Standard Format & Label'}</span>
+            </h2>
+            <span class="text-muted" style="font-size:12px;">Updates your live address below automatically</span>
+          </div>
 
-            <div class="vault-radio-list">
-              ${(isP2MR ? pqOptions : stdOptions).map((opt) => {
-                const sel = ui.receiveType === opt.id;
-                return `
-                  <button type="button" class="vault-radio-card ${sel ? 'selected' : ''}" data-receive-type="${opt.id}">
-                    <div>
-                      <div style="font-size:13.5px;font-weight:700;">${sel ? '✓ ' : ''}${esc(opt.title)}</div>
-                      <div class="text-muted" style="font-size:12px;margin-top:2px;line-height:1.4;">${esc(opt.desc)}</div>
-                    </div>
-                    <span class="badge ${opt.badgeCls}">${esc(opt.badge)}</span>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-
-            ${showTripwire ? `
-              <div class="form-group" style="margin-top:14px;margin-bottom:0;">
+          <div class="card" style="display:flex;flex-direction:column;gap:14px;">
+            ${isP2MR ? `
+              <div class="form-group" style="margin-bottom:0;">
                 <div class="form-label">
-                  <span>Opt-In Tripwire</span>
-                  <span class="text-muted" style="font-weight:400;">Optional protection if an ECC break is proven</span>
+                  <span>Vault Recipe</span>
+                  <span class="text-muted" style="font-weight:400;">Which Spend Paths are built into this address</span>
                 </div>
-                <div class="tripwire-pills">
-                  ${tripwireChoices.map((tc) => {
-                    const sel = ui.receiveTripwire === tc.id;
-                    return `
-                      <button type="button" class="path-pill ${sel ? 'selected path-cyan' : ''}" data-receive-tripwire="${tc.id}">
-                        <span class="path-pill-name">${sel ? '✓ ' : ''}${esc(tc.title)}</span>
-                        <span class="path-pill-sub">${esc(tc.sub)}</span>
-                      </button>
-                    `;
-                  }).join('')}
+                <div class="recipe-dropdown ${ui.receiveRecipeOpen ? 'open' : ''}" id="receive-recipe-dropdown">
+                  <button type="button" class="recipe-trigger" id="btn-receive-recipe-trigger" aria-expanded="${ui.receiveRecipeOpen ? 'true' : 'false'}" aria-haspopup="listbox">
+                    <div style="min-width:0;">
+                      <div class="recipe-trigger-title">
+                        <span>${esc(activePqOpt.title)}</span>
+                        <span class="badge ${activePqOpt.badgeCls}">${esc(activePqOpt.badge)}</span>
+                      </div>
+                      <div class="recipe-trigger-desc">${esc(activePqOpt.desc)}</div>
+                    </div>
+                    <span class="recipe-chevron" aria-hidden="true">
+                      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </span>
+                  </button>
+
+                  ${ui.receiveRecipeOpen ? `
+                    <div class="recipe-menu" role="listbox">
+                      ${pqOptions.map((opt) => {
+                        const sel = ui.receiveType === opt.id;
+                        return `
+                          <button type="button" class="recipe-option ${sel ? 'selected' : ''}" data-receive-type="${opt.id}" role="option" aria-selected="${sel ? 'true' : 'false'}">
+                            <div>
+                              <div class="recipe-option-title">${esc(opt.title)}</div>
+                              <div class="recipe-option-desc">${esc(opt.desc)}</div>
+                            </div>
+                            <span class="badge ${sel ? 'badge-emerald' : opt.badgeCls}">${sel ? 'Selected' : esc(opt.badge)}</span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                  ` : ''}
                 </div>
               </div>
-            ` : ''}
 
-            <div class="form-group" style="margin-top:14px;margin-bottom:0;">
+              ${showTripwire ? `
+                <div class="form-group" style="margin-bottom:0;">
+                  <div class="form-label">
+                    <span>Opt-In Tripwire</span>
+                    <span class="text-muted" style="font-weight:400;">Optionally lock off ECC paths if a break is ever proven</span>
+                  </div>
+                  <div class="tripwire-pills">
+                    ${tripwireChoices.map((tc) => {
+                      const sel = ui.receiveTripwire === tc.id;
+                      return `
+                        <button type="button" class="path-pill ${sel ? 'selected path-cyan' : ''}" data-receive-tripwire="${tc.id}">
+                          <span class="path-pill-name">${sel ? '✓ ' : ''}${esc(tc.title)}</span>
+                          <span class="path-pill-sub">${esc(tc.sub)}</span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            ` : `
+              <div class="grid-2" style="gap:10px;">
+                ${stdOptions.map((opt) => {
+                  const sel = ui.receiveType === opt.id;
+                  return `
+                    <button type="button" class="vault-radio-card ${sel ? 'selected' : ''}" data-receive-type="${opt.id}">
+                      <div>
+                        <div style="font-size:13.5px;font-weight:700;">${sel ? '✓ ' : ''}${esc(opt.title)}</div>
+                        <div class="text-muted" style="font-size:12px;margin-top:3px;line-height:1.4;">${esc(opt.desc)}</div>
+                      </div>
+                      <span class="badge ${opt.badgeCls}">${esc(opt.badge)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            `}
+
+            <div class="form-group" style="margin-bottom:0;">
               <label class="form-label" for="receive-label">Address Label (Optional)</label>
               <input type="text" id="receive-label" class="input" value="${esc(ui.receiveLabel)}" placeholder="e.g., Rainy Day Savings or Salary" />
             </div>
+          </div>
+        </section>
 
-            <details class="tech-drawer" style="margin-top:14px;" ${ui.devMode ? 'open' : ''}>
+        <!-- 3. Your Receiving Address (QR + Copy + Test Deposit) -->
+        <section class="studio-section">
+          <div class="studio-section-header">
+            <h2 class="studio-section-title">
+              <span class="studio-step-num">3</span>
+              <span>Your Receiving Address</span>
+            </h2>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-generate-addr">
+              ↻ Generate Fresh Address
+            </button>
+          </div>
+
+          <div class="card receive-hero-card">
+            <div class="receive-result-grid">
+              <div class="receive-qr-frame">
+                ${C.generateQrSvg(previewOut.address, M.OUTPUT_TYPE_META[previewOut.outputType].accent)}
+              </div>
+
+              <div class="receive-result-body">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:15.5px;">${esc(displayTitle)}</strong>
+                  <span class="badge ${getOutputBadgeClass(previewOut.outputType)}">${esc(typeBadge(previewOut.outputType))}</span>
+                  ${effectiveTripwire !== 'none' ? `<span class="badge badge-cyan">${esc(tripwireShort(effectiveTripwire))}</span>` : ''}
+                  ${ui.devMode ? `<span class="badge badge-slate">Witness v${previewOut.witnessVersion}</span>` : ''}
+                </div>
+
+                ${renderCopyAddressBox(previewOut.address, '2px 0')}
+
+                <div class="receive-paths-strip receive-paths-left" aria-label="Spend paths included in this address">
+                  ${vaultInfo.paths.map((p) => `<span class="receive-path-chip ${p.tone}">${esc(p.label)}</span>`).join('')}
+                </div>
+
+                <div class="text-muted" style="font-size:12px;">
+                  ${esc(vaultInfo.costNote)}
+                </div>
+
+                <!-- Simulated Deposit Bar -->
+                <div class="receive-deposit-bar">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span style="font-size:12px;font-weight:600;color:#fdba74;">Test Deposit:</span>
+                    ${[0.05, 0.25, 1].map((amt) => `
+                      <button type="button" class="coin-preset-btn ${ui.receiveDepositBtc === amt ? 'active' : ''}" data-receive-deposit-amt="${amt}">${amt} BTC</button>
+                    `).join('')}
+                  </div>
+                  <button type="button" class="btn btn-btc btn-sm" id="btn-faucet-fund">
+                    + Simulate +${ui.receiveDepositBtc} BTC
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="text-muted" style="font-size:11.5px;">
+              Deposits here are simulated locally in your browser. For real signet coins, try <a href="https://faucet.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">faucet.shrincsnet.com</a> &amp; <a href="https://mempool.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">mempool.shrincsnet.com</a>.
+            </div>
+
+            <details class="tech-drawer" ${ui.devMode ? 'open' : ''}>
               <summary>Under the hood: Spend Path Tree &amp; Output Descriptor</summary>
               <div class="tech-drawer-body">
                 ${renderMerkleTreeHtml(previewOut, s.threatLevel, effectiveTripwire)}
@@ -1671,36 +1732,36 @@
                 </div>
               </div>
             </details>
-          </section>
+          </div>
+        </section>
 
-          ${s.generatedAddresses.length > 0 ? `
-            <section class="card">
-              <div class="card-header" style="margin-bottom:10px;">
-                <div>
-                  <h2 class="card-title" style="font-size:14.5px;">Recent Addresses (${s.generatedAddresses.length})</h2>
-                  <div class="card-subtitle">Click any saved address to display its QR code again</div>
-                </div>
+        ${s.generatedAddresses.length > 0 ? `
+          <section class="card">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div>
+                <h2 class="card-title" style="font-size:14.5px;">Recent Addresses (${s.generatedAddresses.length})</h2>
+                <div class="card-subtitle">Click any saved address to load it above</div>
               </div>
-              <div class="recent-addr-list">
-                ${s.generatedAddresses.slice(0, 6).map((a) => {
-                  const isCurr = matchingRecord && matchingRecord.id === a.id;
-                  return `
-                    <button type="button" class="recent-addr-row ${isCurr ? 'active' : ''}" data-select-saved-addr="${esc(a.id)}">
-                      <div style="min-width:0;">
-                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                          <strong style="font-size:12.5px;">${esc(a.label)}</strong>
-                          <span class="badge ${getOutputBadgeClass(a.outputType)}">${esc(typeBadge(a.outputType))}</span>
-                        </div>
-                        <div class="mono text-muted" style="font-size:11px;margin-top:2px;">${esc(M.shortHex(a.outputInfo.address, 14, 10))}</div>
+            </div>
+            <div class="recent-addr-list">
+              ${s.generatedAddresses.slice(0, 6).map((a) => {
+                const isCurr = matchingRecord && matchingRecord.id === a.id;
+                return `
+                  <button type="button" class="recent-addr-row ${isCurr ? 'active' : ''}" data-select-saved-addr="${esc(a.id)}">
+                    <div style="min-width:0;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <strong style="font-size:12.5px;">${esc(a.label)}</strong>
+                        <span class="badge ${getOutputBadgeClass(a.outputType)}">${esc(typeBadge(a.outputType))}</span>
                       </div>
-                      <span class="text-muted" style="font-size:11px;white-space:nowrap;">${isCurr ? 'Showing' : 'Show'}</span>
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-            </section>
-          ` : ''}
-        </div>
+                      <div class="mono text-muted" style="font-size:11px;margin-top:2px;">${esc(M.shortHex(a.outputInfo.address, 14, 10))}</div>
+                    </div>
+                    <span class="text-muted" style="font-size:11px;white-space:nowrap;">${isCurr ? 'Showing' : 'Show'}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        ` : ''}
       </div>
     `;
   }
@@ -3162,9 +3223,19 @@
     }
 
     // Receive view events
+    const btnReceiveRecipeTrigger = $('#btn-receive-recipe-trigger');
+    if (btnReceiveRecipeTrigger) {
+      btnReceiveRecipeTrigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ui.receiveRecipeOpen = !ui.receiveRecipeOpen;
+        render();
+      });
+    }
+
     root.querySelectorAll('[data-receive-family]').forEach((el) => {
       el.addEventListener('click', () => {
         const fam = el.dataset.receiveFamily;
+        ui.receiveRecipeOpen = false;
         if (fam === 'pq') {
           ui.receiveType = ui.receiveLastPqType || 'p2mr-tri';
         } else {
@@ -3178,6 +3249,7 @@
       el.addEventListener('click', () => {
         const nextType = el.dataset.receiveType;
         ui.receiveType = nextType;
+        ui.receiveRecipeOpen = false;
         if (M.OUTPUT_TYPE_META[nextType].isP2MR) ui.receiveLastPqType = nextType;
         else ui.receiveLastStdType = nextType;
         if (ui.receiveType === 'p2mr-p521-shrincs' && ui.receiveTripwire === 'secp256k1') {
@@ -3566,18 +3638,25 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeModal();
-        if (ui.studioRecipeOpen) {
+        if (ui.studioRecipeOpen || ui.receiveRecipeOpen) {
           ui.studioRecipeOpen = false;
+          ui.receiveRecipeOpen = false;
           render();
         }
       }
     });
 
     document.addEventListener('click', (e) => {
+      let changed = false;
       if (ui.studioRecipeOpen && !e.target.closest('#studio-recipe-dropdown')) {
         ui.studioRecipeOpen = false;
-        render();
+        changed = true;
       }
+      if (ui.receiveRecipeOpen && !e.target.closest('#receive-recipe-dropdown')) {
+        ui.receiveRecipeOpen = false;
+        changed = true;
+      }
+      if (changed) render();
     });
 
     wallet.subscribe(() => render());
