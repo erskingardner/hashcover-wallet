@@ -43,6 +43,7 @@
     },
     studioActiveDoorId: 'd1',
     studioFeeRate: 8,
+    studioCoinBtc: 0.1,
     studioPreset: 'hybrid-and', // preset id or 'custom'
     studioRecipeOpen: false,
     studioDoors: [
@@ -1509,38 +1510,54 @@
     return ui.devMode ? 'SHRINCS Stateful (324 B)' : 'Quantum-Proof Lock';
   }
 
+  function formatPctOfCoin(feeSats, coinSats) {
+    if (!coinSats || coinSats <= 0) return '—';
+    const pct = (feeSats / coinSats) * 100;
+    if (pct >= 100) return '>100% · UNSPENDABLE';
+    if (pct >= 10) return `${pct.toFixed(1)}% of coin`;
+    if (pct >= 0.1) return `${pct.toFixed(2)}%`;
+    return '<0.1%';
+  }
+
   function formatStudioPathFee(leaf, sit) {
+    const coinSats = Math.max(1000, Math.round((parseFloat(ui.studioCoinBtc) || 0.1) * 1e8));
     if (!leaf.hasShrincs) {
       const feeSats = leaf.vbytes * ui.studioFeeRate;
+      const pct = (feeSats / coinSats) * 100;
       return {
-        primary: M.formatUsd(feeSats),
+        primary: `${M.formatUsd(feeSats)} (${formatPctOfCoin(feeSats, coinSats)})`,
         detail: ui.devMode ? `${leaf.vbytes} vB · ${leaf.sigBytes} B sig` : '',
         vbytes: leaf.vbytes,
         sigBytes: leaf.sigBytes,
-        modeLabel: ''
+        feePct: pct,
+        unspendable: feeSats >= coinSats - 546
       };
     }
     const statefulFee = leaf.vbytes * ui.studioFeeRate;
     const statelessFee = leaf.statelessVbytes * ui.studioFeeRate;
     if (sit.stateLost) {
+      const pct = (statelessFee / coinSats) * 100;
       return {
-        primary: `Stateless: ${M.formatUsd(statelessFee)}`,
+        primary: `Stateless: ${M.formatUsd(statelessFee)} (${formatPctOfCoin(statelessFee, coinSats)})`,
         detail: ui.devMode
-          ? `${leaf.statelessVbytes.toLocaleString()} vB · ${leaf.statelessSigBytes.toLocaleString()} B sig (Stateful: ${M.formatUsd(statefulFee)})`
-          : `Normal Stateful: ${M.formatUsd(statefulFee)}`,
+          ? `${leaf.statelessVbytes.toLocaleString()} vB · ${leaf.statelessSigBytes.toLocaleString()} B sig`
+          : `Stateful: ${M.formatUsd(statefulFee)} (${formatPctOfCoin(statefulFee, coinSats)})`,
         vbytes: leaf.statelessVbytes,
         sigBytes: leaf.statelessSigBytes,
-        modeLabel: 'Stateless'
+        feePct: pct,
+        unspendable: statelessFee >= coinSats - 546
       };
     }
+    const pct = (statefulFee / coinSats) * 100;
     return {
-      primary: `Stateful: ${M.formatUsd(statefulFee)}`,
+      primary: `Stateful: ${M.formatUsd(statefulFee)} (${formatPctOfCoin(statefulFee, coinSats)})`,
       detail: ui.devMode
-        ? `${leaf.vbytes} vB · ${leaf.sigBytes} B sig · Stateless: ${M.formatUsd(statelessFee)} (${leaf.statelessVbytes.toLocaleString()} vB)`
-        : `Stateless backup: ${M.formatUsd(statelessFee)}`,
+        ? `${leaf.vbytes} vB · Stateless: ${M.formatUsd(statelessFee)} (${formatPctOfCoin(statelessFee, coinSats)})`
+        : `Stateless: ${M.formatUsd(statelessFee)} (${formatPctOfCoin(statelessFee, coinSats)})`,
       vbytes: leaf.vbytes,
       sigBytes: leaf.sigBytes,
-      modeLabel: 'Stateful'
+      feePct: pct,
+      unspendable: statefulFee >= coinSats - 546
     };
   }
 
@@ -1762,11 +1779,15 @@
 
       const feeInfo = formatStudioPathFee(leaf, sit);
       const centerX = (pipeLeft + pipeRight) / 2;
-      const feeColor = leaf.hasShrincs && sit.stateLost ? '#c4b5fd' : '#6ee7b7';
+      const feeColor = feeInfo.unspendable
+        ? '#fca5a5'
+        : (feeInfo.feePct >= 10
+            ? '#fcd34d'
+            : (leaf.hasShrincs && sit.stateLost ? '#c4b5fd' : '#6ee7b7'));
 
       pathsSvg += `
         <text x="${centerX}" y="${blockY - 11}" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">
-          Spend Path ${i + 1}: ${esc(leaf.name)} · <tspan fill="${feeColor}" font-family="monospace">${esc(feeInfo.primary)}</tspan>${feeInfo.detail ? ` <tspan fill="#94a3b8" font-size="10" font-family="monospace">(${esc(feeInfo.detail)})</tspan>` : ''}
+          Spend Path ${i + 1}: ${esc(leaf.name)} · <tspan fill="${feeColor}" font-family="monospace">${esc(feeInfo.primary)}</tspan>${feeInfo.detail ? ` <tspan fill="#94a3b8" font-size="10" font-family="monospace"> · ${esc(feeInfo.detail)}</tspan>` : ''}
         </text>
       `;
 
@@ -1860,6 +1881,10 @@
       </div>
     `;
 
+    const coinSats = Math.max(1000, Math.round((parseFloat(ui.studioCoinBtc) || 0.1) * 1e8));
+    const coinBtcLabel = `${M.formatBtcTrim(coinSats)} BTC`;
+    const coinUsdLabel = M.formatUsd(coinSats);
+
     return `
       <div class="callout" style="font-size:12.5px;">
         <strong>How Spend Paths Work:</strong> Each branch is an alternative <strong>Spend Path (OR)</strong>. When a block is split by a <strong>dotted AND divider</strong>, it’s a <strong>Hybrid path</strong> (all sides required together in 1 transaction).
@@ -1869,9 +1894,10 @@
         ${legendHtml}
         <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Spend paths diagram">
           ${pathsSvg}
-          <rect x="12" y="${midY - 36}" width="100" height="72" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
-          <text x="62" y="${midY - 5}" text-anchor="middle" fill="#f7931a" font-size="11.5" font-weight="700">YOUR COIN</text>
-          <text x="62" y="${midY + 13}" text-anchor="middle" fill="#94a3b8" font-size="10">1.00 BTC</text>
+          <rect x="12" y="${midY - 38}" width="100" height="76" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
+          <text x="62" y="${midY - 12}" text-anchor="middle" fill="#f7931a" font-size="10.5" font-weight="700">YOUR COIN</text>
+          <text x="62" y="${midY + 6}" text-anchor="middle" fill="#f1f5f9" font-size="11" font-family="monospace" font-weight="700">${esc(coinBtcLabel)}</text>
+          <text x="62" y="${midY + 22}" text-anchor="middle" fill="#94a3b8" font-size="9.5">${esc(coinUsdLabel)}</text>
           ${rightBoxesSvg}
         </svg>
       </div>
@@ -2041,10 +2067,23 @@
           </label>
         </div>
 
-        <div class="situation-fee-row">
-          <span class="text-muted" style="font-size:12px;font-weight:600;white-space:nowrap;">Network Fee Rate</span>
-          <input type="range" id="studio-fee-slider" min="1" max="80" value="${ui.studioFeeRate}" />
-          <span class="mono text-emerald" style="font-size:12px;white-space:nowrap;">${ui.studioFeeRate} sat/vB</span>
+        <div class="situation-fee-grid">
+          <div class="situation-fee-row">
+            <span class="text-muted" style="font-size:12px;font-weight:600;white-space:nowrap;">Coin Size</span>
+            <input type="number" id="studio-coin-input" class="coin-size-input" step="0.001" min="0.0001" value="${esc(ui.studioCoinBtc)}" />
+            <span class="mono text-muted" style="font-size:11.5px;">BTC (${M.formatUsd(Math.max(1000, Math.round((parseFloat(ui.studioCoinBtc) || 0.1) * 1e8)))})</span>
+            <div style="display:flex;gap:4px;margin-left:auto;flex-wrap:wrap;">
+              ${[0.0005, 0.002, 0.01, 0.1, 1].map((amt) => `
+                <button type="button" class="coin-preset-btn ${Number(ui.studioCoinBtc) === amt ? 'active' : ''}" data-studio-coin-preset="${amt}">${amt}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="situation-fee-row" style="flex-wrap:nowrap;">
+            <span class="text-muted" style="font-size:12px;font-weight:600;white-space:nowrap;">Fee Rate</span>
+            <input type="range" id="studio-fee-slider" min="1" max="100" value="${ui.studioFeeRate}" />
+            <span class="mono text-emerald" style="font-size:12px;white-space:nowrap;">${ui.studioFeeRate} sat/vB</span>
+          </div>
         </div>
       </section>
 
@@ -2649,6 +2688,24 @@
         render();
       });
     }
+
+    const studioCoinInput = $('#studio-coin-input');
+    if (studioCoinInput) {
+      studioCoinInput.addEventListener('change', (e) => {
+        const val = parseFloat(e.target.value);
+        if (!Number.isNaN(val) && val > 0) {
+          ui.studioCoinBtc = val;
+          render();
+        }
+      });
+    }
+
+    root.querySelectorAll('[data-studio-coin-preset]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.studioCoinBtc = Number(el.dataset.studioCoinPreset);
+        render();
+      });
+    });
 
     // Safety Lab events
     root.querySelectorAll('[data-threat]').forEach((el) => {

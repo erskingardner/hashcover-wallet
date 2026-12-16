@@ -1815,14 +1815,59 @@ input[type="range"] {
   margin-top: 2px;
 }
 
+.situation-fee-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 10px;
+}
+
 .situation-fee-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 10px 14px;
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.coin-size-input {
+  width: 96px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.coin-size-input:focus {
+  border-color: var(--emerald);
+}
+
+.coin-preset-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.coin-preset-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.coin-preset-btn.active {
+  background: var(--btc-soft);
+  border-color: rgba(247, 147, 26, 0.5);
+  color: #fdba74;
 }
 
 .custom-builder-bar {
@@ -1855,7 +1900,8 @@ input[type="range"] {
 
 @media (max-width: 900px) {
   .studio-lens-bar,
-  .situation-toggles {
+  .situation-toggles,
+  .situation-fee-grid {
     grid-template-columns: 1fr;
   }
 }
