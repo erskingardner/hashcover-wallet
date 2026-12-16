@@ -45,6 +45,7 @@
     studioSealed: false,
     studioFeeRate: 8,
     studioPreset: 'hybrid-and', // preset id or 'custom'
+    studioRecipeOpen: false,
     studioDoors: [
       { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: true },
       { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
@@ -2065,145 +2066,186 @@
           ? renderStudioFlowLens(vault, sit)
           : renderStudioMerkleLens(vault, sit));
 
+    const currentRecipeTitle = isCustom
+      ? `Custom Vault (${ui.studioDoors.length} Spend Path${ui.studioDoors.length === 1 ? '' : 's'})`
+      : STUDIO_PRESETS[ui.studioPreset].label;
+    const currentRecipeDesc = isCustom
+      ? 'Your custom mix of Spend Paths (OR), Hybrid stacked locks (AND), time delays, and Tripwires.'
+      : STUDIO_PRESETS[ui.studioPreset].desc;
+
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Vault Studio <span class="sim-tag" style="vertical-align:middle;margin-left:6px;">Visual UX Playground</span></h1>
-          <p class="page-subtitle">Pick a <strong>Vault Recipe</strong> (or build a Custom one), flip <strong>Situation Toggles</strong> independently, and compare <strong>3 Visualizations</strong></p>
+          <p class="page-subtitle">Explore how Bitcoin P2MR Spend Paths, Hybrid locks, Time Delays, and Tripwires work together</p>
         </div>
       </div>
 
-      <!-- Persistent Top Control Deck (Does Not Change Across Visualizations!) -->
-      <div class="studio-controls-grid">
-        <!-- Zone 1: Vault Recipe & Custom Builder -->
-        <section class="studio-panel">
-          <div class="studio-panel-header">
-            <div>
-              <div class="studio-step-tag">1. Vault Recipe</div>
-              <strong style="font-size:14px;">Choose a preset or build your own</strong>
-            </div>
-            ${!isCustom ? `<button class="btn btn-ghost btn-sm" id="btn-studio-open-custom">✎ Customize This</button>` : ''}
-          </div>
+      <!-- 1. Vault Recipe -->
+      <section class="studio-section">
+        <div class="studio-section-header">
+          <h2 class="studio-section-title">
+            <span class="studio-step-num">1</span>
+            <span>Vault Recipe</span>
+          </h2>
+          ${!isCustom ? `<button class="btn btn-ghost btn-sm" id="btn-studio-open-custom">✎ Customize This Recipe</button>` : ''}
+        </div>
 
-          <div class="filter-pills">
-            ${Object.entries(STUDIO_PRESETS).map(([id, p]) => `
-              <button class="pill-btn ${ui.studioPreset === id ? 'active' : ''}" data-studio-preset="${id}">${esc(p.label)}</button>
-            `).join('')}
-            <button class="pill-btn ${isCustom ? 'active' : ''}" data-studio-preset="custom">✎ Custom Builder</button>
-          </div>
-
-          ${!isCustom ? `
-            <div class="text-muted" style="font-size:12px;">
-              ${esc(STUDIO_PRESETS[ui.studioPreset].desc)}
-            </div>
-          ` : `
-            <div class="custom-builder-bar">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:12px;font-weight:600;">Building Blocks: <span class="text-muted" style="font-weight:400;">Spend Paths = OR · Multiple locks on one path = Hybrid (AND)</span></span>
-                ${ui.studioDoors.length < 4 ? `<button class="btn btn-secondary btn-sm" id="btn-studio-add-door">+ Add Spend Path (OR)</button>` : ''}
+        <div class="recipe-dropdown ${ui.studioRecipeOpen ? 'open' : ''}" id="studio-recipe-dropdown">
+          <button type="button" class="recipe-trigger" id="btn-studio-recipe-trigger" aria-expanded="${ui.studioRecipeOpen ? 'true' : 'false'}" aria-haspopup="listbox">
+            <div style="min-width:0;">
+              <div class="recipe-trigger-title">
+                <span>${esc(currentRecipeTitle)}</span>
+                <span class="badge ${isCustom ? 'badge-violet' : 'badge-emerald'}">${isCustom ? 'Custom' : `${vault.leaves.length} Paths`}</span>
               </div>
-              ${ui.studioDoors.map((door, idx) => `
-                <div class="custom-door-row">
-                  <div style="font-size:12.5px;font-weight:600;">Path ${idx + 1}</div>
-                  <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
-                    <button class="lock-chip ${door.locks.includes('secp256k1') ? 'on' : ''}" data-studio-toggle-lock="${esc(door.id)}:secp256k1">
-                      ${door.locks.includes('secp256k1') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG (secp)' : 'Fast Lock'}
-                    </button>
-                    <button class="lock-chip ${door.locks.includes('p521') ? 'on-cyan' : ''}" data-studio-toggle-lock="${esc(door.id)}:p521">
-                      ${door.locks.includes('p521') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG_P521' : 'Stronger Lock'}
-                    </button>
-                    <button class="lock-chip ${door.locks.includes('shrincs') ? 'on-violet' : ''}" data-studio-toggle-lock="${esc(door.id)}:shrincs">
-                      ${door.locks.includes('shrincs') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSHRINCS' : 'Quantum-Proof'}
-                    </button>
-                    <button class="lock-chip ${door.timelockDays > 0 ? 'on-amber' : ''}" data-studio-cycle-time="${esc(door.id)}">
-                      ⏳ ${door.timelockDays > 0 ? `${door.timelockDays}d` : 'No Delay'}
-                    </button>
-                    ${(door.locks.includes('secp256k1') || door.locks.includes('p521')) ? `
-                      <button class="lock-chip ${door.tripwire ? 'on-cyan' : ''}" data-studio-toggle-tripwire="${esc(door.id)}">
-                        ${door.tripwire ? '✓ Tripwire' : '+ Tripwire'}
-                      </button>
-                    ` : ''}
-                    ${ui.studioDoors.length > 1 ? `<button class="btn-icon" style="width:24px;height:24px;font-size:11px;" data-studio-remove-door="${esc(door.id)}" title="Remove door">✕</button>` : ''}
-                  </div>
+              <div class="recipe-trigger-desc">${esc(currentRecipeDesc)}</div>
+            </div>
+            <span class="recipe-chevron" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </span>
+          </button>
+
+          ${ui.studioRecipeOpen ? `
+            <div class="recipe-menu" role="listbox">
+              ${Object.entries(STUDIO_PRESETS).map(([id, p]) => {
+                const sel = ui.studioPreset === id;
+                return `
+                  <button type="button" class="recipe-option ${sel ? 'selected' : ''}" data-studio-preset="${id}" role="option" aria-selected="${sel ? 'true' : 'false'}">
+                    <div>
+                      <div class="recipe-option-title">${esc(p.label)}</div>
+                      <div class="recipe-option-desc">${esc(p.desc)}</div>
+                    </div>
+                    <span class="badge ${sel ? 'badge-emerald' : 'badge-slate'}">${sel ? 'Selected' : `${p.doors.length} Paths`}</span>
+                  </button>
+                `;
+              }).join('')}
+              <button type="button" class="recipe-option ${isCustom ? 'selected' : ''}" data-studio-preset="custom" role="option" aria-selected="${isCustom ? 'true' : 'false'}">
+                <div>
+                  <div class="recipe-option-title">✎ Custom Builder</div>
+                  <div class="recipe-option-desc">Start from the current paths and freely add/remove Spend Paths (OR), Hybrid locks (AND), time delays, and Tripwires.</div>
                 </div>
-              `).join('')}
+                <span class="badge ${isCustom ? 'badge-violet' : 'badge-slate'}">${isCustom ? 'Selected' : 'Custom'}</span>
+              </button>
             </div>
-          `}
-        </section>
+          ` : ''}
+        </div>
 
-        <!-- Zone 2: Independent Situation Toggles -->
-        <section class="studio-panel">
-          <div class="studio-panel-header">
+        ${isCustom ? `
+          <div class="custom-builder-bar">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:12px;font-weight:600;">Building Blocks: <span class="text-muted" style="font-weight:400;">Spend Paths = OR · Multiple locks on one path = Hybrid (AND)</span></span>
+              ${ui.studioDoors.length < 4 ? `<button class="btn btn-secondary btn-sm" id="btn-studio-add-door">+ Add Spend Path (OR)</button>` : ''}
+            </div>
+            ${ui.studioDoors.map((door, idx) => `
+              <div class="custom-door-row">
+                <div style="font-size:12.5px;font-weight:600;">Path ${idx + 1}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                  <button class="lock-chip ${door.locks.includes('secp256k1') ? 'on' : ''}" data-studio-toggle-lock="${esc(door.id)}:secp256k1">
+                    ${door.locks.includes('secp256k1') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG (secp)' : 'Fast Lock'}
+                  </button>
+                  <button class="lock-chip ${door.locks.includes('p521') ? 'on-cyan' : ''}" data-studio-toggle-lock="${esc(door.id)}:p521">
+                    ${door.locks.includes('p521') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG_P521' : 'Stronger Lock'}
+                  </button>
+                  <button class="lock-chip ${door.locks.includes('shrincs') ? 'on-violet' : ''}" data-studio-toggle-lock="${esc(door.id)}:shrincs">
+                    ${door.locks.includes('shrincs') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSHRINCS' : 'Quantum-Proof'}
+                  </button>
+                  <button class="lock-chip ${door.timelockDays > 0 ? 'on-amber' : ''}" data-studio-cycle-time="${esc(door.id)}">
+                    ⏳ ${door.timelockDays > 0 ? `${door.timelockDays}d` : 'No Delay'}
+                  </button>
+                  ${(door.locks.includes('secp256k1') || door.locks.includes('p521')) ? `
+                    <button class="lock-chip ${door.tripwire ? 'on-cyan' : ''}" data-studio-toggle-tripwire="${esc(door.id)}">
+                      ${door.tripwire ? '✓ Tripwire' : '+ Tripwire'}
+                    </button>
+                  ` : ''}
+                  ${ui.studioDoors.length > 1 ? `<button class="btn-icon" style="width:24px;height:24px;font-size:11px;" data-studio-remove-door="${esc(door.id)}" title="Remove path">✕</button>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </section>
+
+      <!-- 2. The Situation -->
+      <section class="studio-section">
+        <div class="studio-section-header">
+          <h2 class="studio-section-title">
+            <span class="studio-step-num">2</span>
+            <span>The Situation</span>
+          </h2>
+          <button class="btn ${normalActive ? 'btn-primary' : 'btn-secondary'} btn-sm" id="btn-studio-normal">
+            ${normalActive ? '✓ Normal (All Off)' : 'Reset to Normal'}
+          </button>
+        </div>
+
+        <div class="situation-toggles">
+          <label class="sit-toggle ${sit.fastCracked ? 'danger-on' : ''}">
+            <input type="checkbox" data-studio-sit="fastCracked" ${sit.fastCracked ? 'checked' : ''} />
             <div>
-              <div class="studio-step-tag">2. The Situation</div>
-              <strong style="font-size:14px;">Combine any conditions independently</strong>
+              <div class="sit-toggle-title">${ui.devMode ? 'secp256k1 Broken' : 'Fast Lock Cracked'}</div>
+              <div class="sit-toggle-sub">Attacker can forge Fast Lock</div>
             </div>
-            <button class="btn ${normalActive ? 'btn-primary' : 'btn-secondary'} btn-sm" id="btn-studio-normal">
-              ${normalActive ? '✓ Normal (All Off)' : 'Reset to Normal'}
-            </button>
-          </div>
+          </label>
 
-          <div class="situation-toggles">
-            <label class="sit-toggle ${sit.fastCracked ? 'danger-on' : ''}">
-              <input type="checkbox" data-studio-sit="fastCracked" ${sit.fastCracked ? 'checked' : ''} />
-              <div>
-                <div class="sit-toggle-title">${ui.devMode ? 'secp256k1 Broken' : 'Fast Lock Cracked'}</div>
-                <div class="sit-toggle-sub">Attacker can forge Fast Lock</div>
-              </div>
-            </label>
+          <label class="sit-toggle ${sit.strongerCracked ? 'danger-on' : ''}">
+            <input type="checkbox" data-studio-sit="strongerCracked" ${sit.strongerCracked ? 'checked' : ''} />
+            <div>
+              <div class="sit-toggle-title">${ui.devMode ? 'P-521 Broken' : 'Stronger Lock Cracked'}</div>
+              <div class="sit-toggle-sub">Attacker can forge P-521</div>
+            </div>
+          </label>
 
-            <label class="sit-toggle ${sit.strongerCracked ? 'danger-on' : ''}">
-              <input type="checkbox" data-studio-sit="strongerCracked" ${sit.strongerCracked ? 'checked' : ''} />
-              <div>
-                <div class="sit-toggle-title">${ui.devMode ? 'P-521 Broken' : 'Stronger Lock Cracked'}</div>
-                <div class="sit-toggle-sub">Attacker can forge P-521</div>
-              </div>
-            </label>
+          <label class="sit-toggle ${sit.tripwireTriggered ? 'cyan-on' : ''}">
+            <input type="checkbox" data-studio-sit="tripwireTriggered" ${sit.tripwireTriggered ? 'checked' : ''} />
+            <div>
+              <div class="sit-toggle-title">Tripwire Triggered</div>
+              <div class="sit-toggle-sub">Locks off ECC on tripwired paths</div>
+            </div>
+          </label>
 
-            <label class="sit-toggle ${sit.tripwireTriggered ? 'cyan-on' : ''}">
-              <input type="checkbox" data-studio-sit="tripwireTriggered" ${sit.tripwireTriggered ? 'checked' : ''} />
-              <div>
-                <div class="sit-toggle-title">Tripwire Triggered</div>
-                <div class="sit-toggle-sub">Locks off ECC on tripwired doors</div>
-              </div>
-            </label>
+          <label class="sit-toggle ${sit.timeElapsed ? 'amber-on' : ''}">
+            <input type="checkbox" data-studio-sit="timeElapsed" ${sit.timeElapsed ? 'checked' : ''} />
+            <div>
+              <div class="sit-toggle-title">Wait Time Passed</div>
+              <div class="sit-toggle-sub">Unlocks time-delayed paths</div>
+            </div>
+          </label>
+        </div>
 
-            <label class="sit-toggle ${sit.timeElapsed ? 'amber-on' : ''}">
-              <input type="checkbox" data-studio-sit="timeElapsed" ${sit.timeElapsed ? 'checked' : ''} />
-              <div>
-                <div class="sit-toggle-title">Wait Time Passed</div>
-                <div class="sit-toggle-sub">Unlocks time-delayed doors</div>
-              </div>
-            </label>
-          </div>
+        <div class="situation-fee-row">
+          <span class="text-muted" style="font-size:12px;font-weight:600;white-space:nowrap;">Network Fee Rate</span>
+          <input type="range" id="studio-fee-slider" min="1" max="80" value="${ui.studioFeeRate}" />
+          <span class="mono text-emerald" style="font-size:12px;white-space:nowrap;">${ui.studioFeeRate} sat/vB</span>
+        </div>
+      </section>
 
-          <div style="display:flex;align-items:center;gap:10px;padding-top:4px;">
-            <span class="text-muted" style="font-size:11.5px;white-space:nowrap;">Fee Rate:</span>
-            <input type="range" id="studio-fee-slider" min="1" max="80" value="${ui.studioFeeRate}" />
-            <span class="mono text-emerald" style="font-size:11.5px;white-space:nowrap;">${ui.studioFeeRate} sat/vB</span>
-          </div>
-        </section>
-      </div>
+      <!-- 3. Visualize -->
+      <section class="studio-section">
+        <div class="studio-section-header">
+          <h2 class="studio-section-title">
+            <span class="studio-step-num">3</span>
+            <span>Visualize</span>
+          </h2>
+        </div>
 
-      <!-- Zone 3: Visualization Switcher & Canvas -->
-      <div class="studio-lens-bar">
-        <button class="lens-btn ${ui.studioLens === 'flow' ? 'active' : ''}" data-studio-lens="flow">
-          <div class="lens-btn-title"><span>1. Spend Paths</span><span class="badge badge-emerald">Default</span></div>
-          <div class="lens-btn-desc">Each branch is a Spend Path (OR). Dotted dividers inside a block show Hybrid locks (AND) signed together.</div>
-        </button>
-        <button class="lens-btn ${ui.studioLens === 'doors' ? 'active' : ''}" data-studio-lens="doors">
-          <div class="lens-btn-title"><span>2. Vault Doors</span><span class="badge badge-cyan">Cards</span></div>
-          <div class="lens-btn-desc">Card breakdown of each Spend Path’s stacked requirements, Tripwire status, and fee.</div>
-        </button>
-        <button class="lens-btn ${ui.studioLens === 'merkle' ? 'active' : ''}" data-studio-lens="merkle">
-          <div class="lens-btn-title"><span>3. Merkle Privacy Fold</span><span class="badge badge-violet">Tree</span></div>
-          <div class="lens-btn-desc">See all Spend Paths fold into one <code>${s.network === 'mainnet' ? 'bc1z' : 'tb1z'}</code> seal and stay hidden on spend.</div>
-        </button>
-      </div>
+        <div class="studio-lens-bar">
+          <button class="lens-btn ${ui.studioLens === 'flow' ? 'active' : ''}" data-studio-lens="flow">
+            <div class="lens-btn-title"><span>1. Spend Paths</span><span class="badge badge-emerald">Default</span></div>
+            <div class="lens-btn-desc">Each branch is a Spend Path (OR). Dotted dividers inside a block show Hybrid locks (AND) signed together.</div>
+          </button>
+          <button class="lens-btn ${ui.studioLens === 'doors' ? 'active' : ''}" data-studio-lens="doors">
+            <div class="lens-btn-title"><span>2. Vault Doors</span><span class="badge badge-cyan">Cards</span></div>
+            <div class="lens-btn-desc">Card breakdown of each Spend Path’s stacked requirements, Tripwire status, and fee.</div>
+          </button>
+          <button class="lens-btn ${ui.studioLens === 'merkle' ? 'active' : ''}" data-studio-lens="merkle">
+            <div class="lens-btn-title"><span>3. Merkle Privacy Fold</span><span class="badge badge-violet">Tree</span></div>
+            <div class="lens-btn-desc">See all Spend Paths fold into one <code>${s.network === 'mainnet' ? 'bc1z' : 'tb1z'}</code> seal and stay hidden on spend.</div>
+          </button>
+        </div>
 
-      <div class="studio-canvas">
-        ${lensHtml}
-      </div>
+        <div class="studio-canvas">
+          ${lensHtml}
+        </div>
+      </section>
 
       <!-- Live Resulting P2MR Address -->
       <div class="card">
@@ -2649,9 +2691,19 @@
     });
 
     // Vault Studio events
+    const btnRecipeTrigger = $('#btn-studio-recipe-trigger');
+    if (btnRecipeTrigger) {
+      btnRecipeTrigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ui.studioRecipeOpen = !ui.studioRecipeOpen;
+        render();
+      });
+    }
+
     root.querySelectorAll('[data-studio-preset]').forEach((el) => {
       el.addEventListener('click', () => {
         const pid = el.dataset.studioPreset;
+        ui.studioRecipeOpen = false;
         if (pid === 'custom') {
           ui.studioPreset = 'custom';
           render();
@@ -2669,6 +2721,7 @@
     const btnOpenCustom = $('#btn-studio-open-custom');
     if (btnOpenCustom) {
       btnOpenCustom.addEventListener('click', () => {
+        ui.studioRecipeOpen = false;
         ui.studioPreset = 'custom';
         render();
       });
@@ -2911,7 +2964,20 @@
       if (e.target.id === 'modal-backdrop') closeModal();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeModal();
+      if (e.key === 'Escape') {
+        closeModal();
+        if (ui.studioRecipeOpen) {
+          ui.studioRecipeOpen = false;
+          render();
+        }
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (ui.studioRecipeOpen && !e.target.closest('#studio-recipe-dropdown')) {
+        ui.studioRecipeOpen = false;
+        render();
+      }
     });
 
     wallet.subscribe(() => render());
