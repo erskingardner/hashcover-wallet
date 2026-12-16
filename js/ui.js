@@ -26,8 +26,12 @@
     upgradeIncludeProtected: false,
     // Receive builder state
     receiveType: 'p2mr-tri',
+    receiveLastPqType: 'p2mr-tri',
+    receiveLastStdType: 'p2tr',
     receiveTripwire: 'all-ecc',
     receiveLabel: '',
+    receiveDepositBtc: 0.25,
+    receivePreviewIndex: null,
     activeReceiveRecord: null,
     // Send state
     sendSelectedUtxoIds: [],
@@ -1380,111 +1384,322 @@
   }
 
   // --- VIEW 4: RECEIVE ---
+  function getReceiveVaultInfo(outputType, tripwire) {
+    const hasTwSecp = tripwire === 'secp256k1' || tripwire === 'all-ecc';
+    const hasTwP521 = tripwire === 'all-ecc';
+    if (outputType === 'p2mr-tri') {
+      return {
+        paths: [
+          { label: hasTwSecp ? 'Current ECC · Tripwire' : 'Current ECC', tone: hasTwSecp ? 'cyan' : '' },
+          { label: hasTwP521 ? 'Stronger ECC · Tripwire' : 'Stronger ECC', tone: hasTwP521 ? 'cyan' : '' },
+          { label: 'Quantum-Proof (Stateful / Stateless)', tone: 'pq' }
+        ],
+        costNote: 'Everyday spends stay low (~$0.90 at 8 sat/vB); Quantum-Proof fallback is ~$1.60.'
+      };
+    }
+    if (outputType === 'p2mr-p521-shrincs') {
+      return {
+        paths: [
+          { label: hasTwP521 ? 'Stronger ECC · Tripwire' : 'Stronger ECC', tone: hasTwP521 ? 'cyan' : '' },
+          { label: 'Quantum-Proof (Stateful / Stateless)', tone: 'pq' }
+        ],
+        costNote: 'Skips Current ECC completely. Everyday Stronger ECC spends are ~$1.10; Quantum-Proof is ~$1.60.'
+      };
+    }
+    if (outputType === 'p2mr-secp-shrincs') {
+      return {
+        paths: [
+          { label: hasTwSecp ? 'Current ECC · Tripwire' : 'Current ECC', tone: hasTwSecp ? 'cyan' : '' },
+          { label: 'Quantum-Proof (Stateful / Stateless)', tone: 'pq' }
+        ],
+        costNote: 'Minimal 2-path HashCover vault: low-fee Current ECC today + Quantum-Proof backup.'
+      };
+    }
+    if (outputType === 'p2mr-pure') {
+      return {
+        paths: [
+          { label: 'Quantum-Proof Only (No ECC)', tone: 'pq' },
+          { label: 'Zero Tripwire Needed', tone: 'pq' }
+        ],
+        costNote: 'Zero elliptic-curve attack surface—even against a secret early break. Spends are ~$1.60 (Stateful).'
+      };
+    }
+    if (outputType === 'p2tr') {
+      return {
+        paths: [{ label: 'Current ECC Only (Taproot)', tone: '' }],
+        costNote: 'Modern Standard Bitcoin address accepted by most wallets & exchanges. Upgradeable to Quantum-Ready anytime.'
+      };
+    }
+    return {
+      paths: [{ label: 'Current ECC Only (Native SegWit)', tone: '' }],
+      costNote: 'Widest compatibility with every legacy wallet and exchange. Upgradeable to Quantum-Ready anytime.'
+    };
+  }
+
   function renderReceiveView() {
     const s = wallet.state;
-    const record = ui.activeReceiveRecord && ui.activeReceiveRecord.outputInfo.hrp === (s.network === 'mainnet' ? 'bc' : 'tb')
-      ? ui.activeReceiveRecord
-      : s.generatedAddresses[0];
-
-    const previewOut = record ? record.outputInfo : C.buildOutputAddress({
-      network: s.network,
-      outputType: ui.receiveType,
-      seedPhrase: s.seedPhrase,
-      keyIndex: s.nextKeyIndex,
-      tripwire: ui.receiveTripwire
-    });
-
+    const hrp = s.network === 'mainnet' ? 'bc' : 'tb';
     const isP2MR = M.OUTPUT_TYPE_META[ui.receiveType].isP2MR;
     const showTripwire = isP2MR && ui.receiveType !== 'p2mr-pure';
+    const effectiveTripwire = showTripwire ? ui.receiveTripwire : 'none';
+
+    if (ui.receivePreviewIndex === null) {
+      ui.receivePreviewIndex = s.generatedAddresses.length > 0 ? s.generatedAddresses[0].keyIndex : s.nextKeyIndex;
+    }
+
+    // Check if an already-saved address record matches the exact current live settings
+    const matchingRecord = s.generatedAddresses.find(
+      (a) =>
+        a.keyIndex === ui.receivePreviewIndex &&
+        a.outputType === ui.receiveType &&
+        (a.tripwire || 'none') === effectiveTripwire
+    ) || null;
+
+    const previewOut = matchingRecord
+      ? matchingRecord.outputInfo
+      : C.buildOutputAddress({
+          network: s.network,
+          outputType: ui.receiveType,
+          seedPhrase: s.seedPhrase,
+          keyIndex: ui.receivePreviewIndex,
+          tripwire: effectiveTripwire
+        });
+
+    const displayTitle = ui.receiveLabel.trim()
+      || (matchingRecord ? matchingRecord.label : M.OUTPUT_TYPE_META[ui.receiveType].userName);
+
+    const vaultInfo = getReceiveVaultInfo(ui.receiveType, effectiveTripwire);
+    const pqOptions = [
+      {
+        id: 'p2mr-tri',
+        title: ui.devMode ? '3-Path P2MR (secp256k1 + P-521 + SHRINCS)' : 'Balanced Vault',
+        badge: 'Recommended',
+        badgeCls: 'badge-emerald',
+        desc: 'Current ECC + Stronger ECC + Quantum-Proof. Low everyday fees with full protection.'
+      },
+      {
+        id: 'p2mr-p521-shrincs',
+        title: ui.devMode ? '2-Path P2MR (P-521 + SHRINCS)' : 'Stronger ECC + Quantum Vault',
+        badge: 'No Current ECC',
+        badgeCls: 'badge-cyan',
+        desc: 'Stronger 521-bit ECC for everyday spends plus a Quantum-Proof backup.'
+      },
+      {
+        id: 'p2mr-secp-shrincs',
+        title: ui.devMode ? '2-Path P2MR (secp256k1 + SHRINCS)' : 'Simple Hybrid Vault',
+        badge: 'Minimal',
+        badgeCls: 'badge-violet',
+        desc: 'Minimal HashCover setup: Current ECC paired directly with a Quantum-Proof backup.'
+      },
+      {
+        id: 'p2mr-pure',
+        title: ui.devMode ? 'Pure P2MR (OP_CHECKSHRINCS only)' : 'Cold Quantum-Only Vault',
+        badge: 'Zero ECC',
+        badgeCls: 'badge-emerald',
+        desc: 'Quantum-Proof only. No elliptic-curve keys at all—ideal for long-term cold storage.'
+      }
+    ];
+
+    const stdOptions = [
+      {
+        id: 'p2tr',
+        title: ui.devMode ? `Taproot P2TR (${hrp}1p…)` : `Taproot (${hrp}1p…)`,
+        badge: 'Modern Standard',
+        badgeCls: 'badge-slate',
+        desc: 'Current standard Bitcoin address with low fees. Supported by nearly all modern wallets.'
+      },
+      {
+        id: 'p2wpkh',
+        title: ui.devMode ? `Native SegWit P2WPKH (${hrp}1q…)` : `Native SegWit (${hrp}1q…)`,
+        badge: 'Universal',
+        badgeCls: 'badge-slate',
+        desc: 'Supported by every Bitcoin wallet and exchange—even older services that don’t recognize newer formats yet.'
+      }
+    ];
+
+    const tripwireChoices = [
+      {
+        id: 'all-ecc',
+        title: 'Full Tripwire',
+        sub: ui.devMode ? 'Guards secp256k1 & P-521' : 'Guards all ECC paths'
+      },
+      ...(ui.receiveType !== 'p2mr-p521-shrincs' ? [{
+        id: 'secp256k1',
+        title: 'Staged Tripwire',
+        sub: ui.devMode ? 'Guards secp256k1 only' : 'Guards Current ECC only'
+      }] : []),
+      {
+        id: 'none',
+        title: 'No Tripwire',
+        sub: 'Manual control'
+      }
+    ];
 
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Receive Bitcoin</h1>
-          <p class="page-subtitle">Create a new quantum-ready receiving address and add simulated test bitcoin to try it out</p>
+          <p class="page-subtitle">Share your ready-to-use address below, or customize its Spend Paths and Tripwire in real time</p>
         </div>
       </div>
 
-      <div class="grid-split">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Choose Protection for New Funds</h2>
-              <div class="card-subtitle">New deposits automatically get the protection style you pick here</div>
+      <div class="receive-layout">
+        <!-- Left / Top Hero: Ready-to-Share Live Address -->
+        <section class="card receive-hero-card">
+          <div class="receive-mode-tabs" role="tablist" aria-label="Address format family">
+            <button type="button" class="receive-mode-tab ${isP2MR ? 'active' : ''}" data-receive-family="pq" role="tab" aria-selected="${isP2MR ? 'true' : 'false'}">
+              <span class="receive-mode-tab-title">
+                <span>Quantum-Ready</span>
+                <span class="badge badge-emerald">${hrp}1z…</span>
+              </span>
+              <span class="receive-mode-tab-sub">Recommended · HashCover P2MR</span>
+            </button>
+            <button type="button" class="receive-mode-tab ${!isP2MR ? 'active standard-active' : ''}" data-receive-family="std" role="tab" aria-selected="${!isP2MR ? 'true' : 'false'}">
+              <span class="receive-mode-tab-title">
+                <span>Standard Bitcoin</span>
+                <span class="badge badge-slate">${hrp}1p / ${hrp}1q</span>
+              </span>
+              <span class="receive-mode-tab-sub">If sender doesn’t support ${hrp}1z yet</span>
+            </button>
+          </div>
+
+          <div class="receive-qr-stage">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;">
+              <strong style="font-size:15px;">${esc(displayTitle)}</strong>
+              <span class="badge ${getOutputBadgeClass(previewOut.outputType)}">${esc(typeBadge(previewOut.outputType))}</span>
+              ${effectiveTripwire !== 'none' ? `<span class="badge badge-cyan">${esc(tripwireShort(effectiveTripwire))}</span>` : ''}
+              ${ui.devMode ? `<span class="badge badge-slate">Witness v${previewOut.witnessVersion}</span>` : ''}
+            </div>
+
+            <div class="receive-qr-frame">
+              ${C.generateQrSvg(previewOut.address, M.OUTPUT_TYPE_META[previewOut.outputType].accent)}
+            </div>
+
+            ${renderCopyAddressBox(previewOut.address, '0')}
+
+            <div class="receive-paths-strip" aria-label="Spend paths included in this address">
+              ${vaultInfo.paths.map((p) => `<span class="receive-path-chip ${p.tone}">${esc(p.label)}</span>`).join('')}
+            </div>
+
+            <div class="text-muted" style="font-size:12px;max-width:440px;">
+              ${esc(vaultInfo.costNote)}
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-generate-addr">
+                ↻ Generate Fresh Address
+              </button>
+              ${!isP2MR ? `<button type="button" class="btn btn-ghost btn-sm" data-receive-family="pq">Switch back to Quantum-Ready (${hrp}1z)</button>` : ''}
             </div>
           </div>
 
-          <div class="option-grid">
-            ${['p2mr-tri', 'p2mr-p521-shrincs', 'p2mr-secp-shrincs', 'p2mr-pure', 'p2tr', 'p2wpkh'].map((id) => {
-              const meta = M.OUTPUT_TYPE_META[id];
-              return `
-                <button class="option-card ${ui.receiveType === id ? 'selected' : ''}" data-receive-type="${id}">
-                  <div class="option-card-top">
-                    <span class="option-card-title">${esc(ui.devMode ? meta.devName : meta.userName)}</span>
-                    <span class="badge ${getOutputBadgeClass(id)}">${id === 'p2mr-tri' ? 'Default' : typeBadge(id)}</span>
-                  </div>
-                  <div class="option-card-desc">${esc(ui.devMode ? meta.devSummary : meta.userSummary)}</div>
-                </button>
-              `;
-            }).join('')}
-          </div>
-
-          ${showTripwire ? `
-            <div class="form-group" style="margin-top:14px;">
-              <label class="form-label">Opt-In Tripwire</label>
-              <select id="receive-tripwire-select" class="select">
-                <option value="all-ecc" ${ui.receiveTripwire === 'all-ecc' ? 'selected' : ''}>${ui.devMode ? 'Full ECC Tripwire (secp256k1 + P-521 → SHRINCS)' : 'Full Tripwire (All Elliptic-Curve Locks)'}</option>
-                ${ui.receiveType !== 'p2mr-p521-shrincs' ? `<option value="secp256k1" ${ui.receiveTripwire === 'secp256k1' ? 'selected' : ''}>${ui.devMode ? 'secp256k1 Canary Tripwire Only' : 'Staged Tripwire (Standard Lock Only)'}</option>` : ''}
-                <option value="none" ${ui.receiveTripwire === 'none' ? 'selected' : ''}>${ui.devMode ? 'No Tripwire (Manual Opt-In)' : 'No Tripwire (Manual Control)'}</option>
-              </select>
+          <!-- Simulated Deposit Bar -->
+          <div class="receive-deposit-bar">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:12px;font-weight:600;color:#fdba74;">Test Deposit:</span>
+              ${[0.05, 0.25, 1].map((amt) => `
+                <button type="button" class="coin-preset-btn ${ui.receiveDepositBtc === amt ? 'active' : ''}" data-receive-deposit-amt="${amt}">${amt} BTC</button>
+              `).join('')}
             </div>
-          ` : ''}
-
-          <div class="form-group" style="margin-top:12px;">
-            <label class="form-label">Label (Optional)</label>
-            <input type="text" id="receive-label" class="input" value="${esc(ui.receiveLabel)}" placeholder="e.g., Rainy Day Savings" />
+            <button type="button" class="btn btn-btc btn-sm" id="btn-faucet-fund">
+              + Simulate +${ui.receiveDepositBtc} BTC
+            </button>
           </div>
 
-          <button class="btn btn-primary full-width" id="btn-generate-addr">
-            + Create Fresh Address
-          </button>
-        </div>
+          <div class="text-muted" style="font-size:11.5px;">
+            Deposits here are simulated locally in your browser. For real signet coins, try <a href="https://faucet.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">faucet.shrincsnet.com</a> &amp; <a href="https://mempool.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">mempool.shrincsnet.com</a>.
+          </div>
+        </section>
 
+        <!-- Right Column: Live Vault Configuration & Recent Addresses -->
         <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="card">
-            <div class="card-header">
+          <section class="card">
+            <div class="send-step-head" style="margin-bottom:10px;">
               <div>
-                <h2 class="card-title">${esc(record ? record.label : 'Your Receiving Address')}</h2>
-                <div class="card-subtitle">Share this address to receive bitcoin directly into this protection level</div>
-              </div>
-              <span class="badge ${getOutputBadgeClass(previewOut.outputType)}">${typeBadge(previewOut.outputType)}</span>
-            </div>
-
-            <div class="address-showcase">
-              <div>${C.generateQrSvg(previewOut.address, M.OUTPUT_TYPE_META[previewOut.outputType].accent)}</div>
-              <div style="min-width:0;width:100%;">
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  ${previewOut.tripwire && previewOut.tripwire !== 'none' ? `<span class="badge badge-cyan">${tripwireShort(previewOut.tripwire)}</span>` : ''}
-                  ${ui.devMode ? `<span class="badge badge-slate">Witness v${previewOut.witnessVersion}</span>` : ''}
-                </div>
-                ${renderCopyAddressBox(previewOut.address, '8px 0 10px')}
-                <div class="action-row">
-                  ${record ? `<button class="btn btn-btc btn-sm" id="btn-faucet-fund">+ Simulate +0.25 BTC Deposit</button>` : ''}
-                </div>
+                <h2 class="card-title">${isP2MR ? 'Customize Quantum-Ready Vault' : 'Standard Bitcoin Format'}</h2>
+                <div class="card-subtitle">Changes update your live address &amp; QR code immediately</div>
               </div>
             </div>
 
-            <div class="text-muted" style="font-size:11.5px;margin-top:12px;">
-              Note: Deposits here are simulated locally in your browser so you can test the UX instantly. For real signet coins, see <a href="https://faucet.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">faucet.shrincsnet.com</a> &amp; <a href="https://mempool.shrincsnet.com" target="_blank" rel="noopener" class="text-emerald">mempool.shrincsnet.com</a>.
+            <div class="vault-radio-list">
+              ${(isP2MR ? pqOptions : stdOptions).map((opt) => {
+                const sel = ui.receiveType === opt.id;
+                return `
+                  <button type="button" class="vault-radio-card ${sel ? 'selected' : ''}" data-receive-type="${opt.id}">
+                    <div>
+                      <div style="font-size:13.5px;font-weight:700;">${sel ? '✓ ' : ''}${esc(opt.title)}</div>
+                      <div class="text-muted" style="font-size:12px;margin-top:2px;line-height:1.4;">${esc(opt.desc)}</div>
+                    </div>
+                    <span class="badge ${opt.badgeCls}">${esc(opt.badge)}</span>
+                  </button>
+                `;
+              }).join('')}
             </div>
-          </div>
 
-          <details class="tech-drawer" ${ui.devMode ? 'open' : ''}>
-            <summary>Under the hood: Vault Locks &amp; Script Tree</summary>
-            <div class="tech-drawer-body">
-              ${renderMerkleTreeHtml(previewOut, s.threatLevel, previewOut.tripwire || 'none')}
+            ${showTripwire ? `
+              <div class="form-group" style="margin-top:14px;margin-bottom:0;">
+                <div class="form-label">
+                  <span>Opt-In Tripwire</span>
+                  <span class="text-muted" style="font-weight:400;">Optional protection if an ECC break is proven</span>
+                </div>
+                <div class="tripwire-pills">
+                  ${tripwireChoices.map((tc) => {
+                    const sel = ui.receiveTripwire === tc.id;
+                    return `
+                      <button type="button" class="path-pill ${sel ? 'selected path-cyan' : ''}" data-receive-tripwire="${tc.id}">
+                        <span class="path-pill-name">${sel ? '✓ ' : ''}${esc(tc.title)}</span>
+                        <span class="path-pill-sub">${esc(tc.sub)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="form-group" style="margin-top:14px;margin-bottom:0;">
+              <label class="form-label" for="receive-label">Address Label (Optional)</label>
+              <input type="text" id="receive-label" class="input" value="${esc(ui.receiveLabel)}" placeholder="e.g., Rainy Day Savings or Salary" />
             </div>
-          </details>
+
+            <details class="tech-drawer" style="margin-top:14px;" ${ui.devMode ? 'open' : ''}>
+              <summary>Under the hood: Spend Path Tree &amp; Output Descriptor</summary>
+              <div class="tech-drawer-body">
+                ${renderMerkleTreeHtml(previewOut, s.threatLevel, effectiveTripwire)}
+                <div style="margin-top:8px;">
+                  <div class="form-label" style="margin-bottom:4px;">Output Descriptor</div>
+                  <div class="witness-item">${esc(previewOut.descriptor)}</div>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          ${s.generatedAddresses.length > 0 ? `
+            <section class="card">
+              <div class="card-header" style="margin-bottom:10px;">
+                <div>
+                  <h2 class="card-title" style="font-size:14.5px;">Recent Addresses (${s.generatedAddresses.length})</h2>
+                  <div class="card-subtitle">Click any saved address to display its QR code again</div>
+                </div>
+              </div>
+              <div class="recent-addr-list">
+                ${s.generatedAddresses.slice(0, 6).map((a) => {
+                  const isCurr = matchingRecord && matchingRecord.id === a.id;
+                  return `
+                    <button type="button" class="recent-addr-row ${isCurr ? 'active' : ''}" data-select-saved-addr="${esc(a.id)}">
+                      <div style="min-width:0;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <strong style="font-size:12.5px;">${esc(a.label)}</strong>
+                          <span class="badge ${getOutputBadgeClass(a.outputType)}">${esc(typeBadge(a.outputType))}</span>
+                        </div>
+                        <div class="mono text-muted" style="font-size:11px;margin-top:2px;">${esc(M.shortHex(a.outputInfo.address, 14, 10))}</div>
+                      </div>
+                      <span class="text-muted" style="font-size:11px;white-space:nowrap;">${isCurr ? 'Showing' : 'Show'}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          ` : ''}
         </div>
       </div>
     `;
@@ -2947,9 +3162,24 @@
     }
 
     // Receive view events
+    root.querySelectorAll('[data-receive-family]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const fam = el.dataset.receiveFamily;
+        if (fam === 'pq') {
+          ui.receiveType = ui.receiveLastPqType || 'p2mr-tri';
+        } else {
+          ui.receiveType = ui.receiveLastStdType || 'p2tr';
+        }
+        render();
+      });
+    });
+
     root.querySelectorAll('[data-receive-type]').forEach((el) => {
       el.addEventListener('click', () => {
-        ui.receiveType = el.dataset.receiveType;
+        const nextType = el.dataset.receiveType;
+        ui.receiveType = nextType;
+        if (M.OUTPUT_TYPE_META[nextType].isP2MR) ui.receiveLastPqType = nextType;
+        else ui.receiveLastStdType = nextType;
         if (ui.receiveType === 'p2mr-p521-shrincs' && ui.receiveTripwire === 'secp256k1') {
           ui.receiveTripwire = 'all-ecc';
         }
@@ -2957,18 +3187,27 @@
       });
     });
 
-    const recvTripSel = $('#receive-tripwire-select');
-    if (recvTripSel) {
-      recvTripSel.addEventListener('change', (e) => {
-        ui.receiveTripwire = e.target.value;
+    root.querySelectorAll('[data-receive-tripwire]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.receiveTripwire = el.dataset.receiveTripwire;
         render();
       });
-    }
+    });
+
+    root.querySelectorAll('[data-receive-deposit-amt]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.receiveDepositBtc = Number(el.dataset.receiveDepositAmt);
+        render();
+      });
+    });
 
     const recvLabelEl = $('#receive-label');
     if (recvLabelEl) {
       recvLabelEl.addEventListener('input', (e) => {
+        const start = e.target.selectionStart;
+        const end = e.target.selectionEnd;
         ui.receiveLabel = e.target.value;
+        renderPreservingInput('receive-label', start, end);
       });
     }
 
@@ -2977,19 +3216,47 @@
       btnGenAddr.addEventListener('click', () => {
         const rec = wallet.createReceiveAddress(ui.receiveType, ui.receiveLabel.trim(), ui.receiveTripwire);
         ui.activeReceiveRecord = rec;
+        ui.receivePreviewIndex = rec.keyIndex;
         ui.receiveLabel = '';
-        showToast(`Created fresh ${M.OUTPUT_TYPE_META[ui.receiveType].userName} address`);
+        showToast(`Generated fresh ${M.OUTPUT_TYPE_META[ui.receiveType].userName} address`);
         render();
       });
     }
 
+    root.querySelectorAll('[data-select-saved-addr]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const rec = wallet.state.generatedAddresses.find((a) => a.id === el.dataset.selectSavedAddr);
+        if (!rec) return;
+        ui.activeReceiveRecord = rec;
+        ui.receiveType = rec.outputType;
+        if (M.OUTPUT_TYPE_META[rec.outputType].isP2MR) ui.receiveLastPqType = rec.outputType;
+        else ui.receiveLastStdType = rec.outputType;
+        ui.receiveTripwire = rec.tripwire || 'none';
+        ui.receivePreviewIndex = rec.keyIndex;
+        ui.receiveLabel = '';
+        render();
+      });
+    });
+
     const btnFaucet = $('#btn-faucet-fund');
     if (btnFaucet) {
       btnFaucet.addEventListener('click', () => {
-        const rec = ui.activeReceiveRecord || wallet.state.generatedAddresses[0];
-        if (!rec) return;
-        const { tx } = wallet.receiveFaucetFunds(rec, 25000000);
-        showToast(`Simulated +0.25 BTC deposit into ${rec.label}`);
+        const isP2MR = M.OUTPUT_TYPE_META[ui.receiveType].isP2MR;
+        const effTw = isP2MR && ui.receiveType !== 'p2mr-pure' ? ui.receiveTripwire : 'none';
+        let rec = wallet.state.generatedAddresses.find(
+          (a) =>
+            a.keyIndex === ui.receivePreviewIndex &&
+            a.outputType === ui.receiveType &&
+            (a.tripwire || 'none') === effTw
+        );
+        if (!rec) {
+          rec = wallet.createReceiveAddress(ui.receiveType, ui.receiveLabel.trim(), effTw);
+          ui.activeReceiveRecord = rec;
+          ui.receivePreviewIndex = rec.keyIndex;
+        }
+        const depositSats = Math.round((ui.receiveDepositBtc || 0.25) * 1e8);
+        const { tx } = wallet.receiveFaucetFunds(rec, depositSats);
+        showToast(`Simulated +${ui.receiveDepositBtc} BTC deposit into ${rec.label}`);
         inspectTransaction(tx.txid);
         render();
       });
@@ -3200,6 +3467,7 @@
         ui.sendSelectedUtxoIds = [];
         ui.sendSpendPathByUtxo = {};
         ui.sendCoinMode = 'auto';
+        ui.receivePreviewIndex = null;
         ui.activeReceiveRecord = null;
         showToast('Demo wallet reset to starting coins');
       });
