@@ -1015,6 +1015,67 @@ code {
   margin: 8px 0 10px;
 }
 
+.addr-copy-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px 10px 14px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: #a7f3d0;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.addr-copy-box:hover {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.05);
+}
+
+.addr-copy-box.copied {
+  border-color: var(--emerald);
+  background: rgba(16, 185, 129, 0.1);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.25);
+}
+
+.addr-copy-text {
+  min-width: 0;
+  flex: 1;
+  word-break: break-all;
+  line-height: 1.45;
+}
+
+.addr-copy-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.16s ease;
+}
+
+.addr-copy-box:hover .addr-copy-icon {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.addr-copy-box.copied .addr-copy-icon {
+  background: var(--emerald-soft);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: var(--emerald);
+}
+
 /* --- Merkle Tree Visualizer --- */
 .merkle-viz {
   background: var(--bg-base);

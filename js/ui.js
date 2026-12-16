@@ -60,6 +60,17 @@
   const ICON_SEND = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
   const ICON_RECV = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>';
   const ICON_LOCK = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+  const ICON_COPY = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  const ICON_CHECK = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
+  function renderCopyAddressBox(address, marginCss = '8px 0 0') {
+    return `
+      <button type="button" class="addr-copy-box" data-copy-box="${esc(address)}" style="margin:${marginCss};" title="Click anywhere to copy address" aria-label="Copy address">
+        <span class="addr-copy-text">${esc(address)}</span>
+        <span class="addr-copy-icon">${ICON_COPY}</span>
+      </button>
+    `;
+  }
 
   function esc(str) {
     return String(str ?? '')
@@ -745,7 +756,7 @@
           <details class="tech-drawer" ${ui.devMode ? 'open' : ''}>
             <summary>Under the hood: New Vault Address &amp; Script Tree (Technical Details)</summary>
             <div class="tech-drawer-body">
-              <div class="addr-box" style="margin:0;">${esc(previewOut.address)}</div>
+              ${renderCopyAddressBox(previewOut.address, '0')}
               ${renderMerkleTreeHtml(previewOut, s.threatLevel, ui.upgradeTargetType === 'p2mr-pure' ? 'none' : ui.upgradeTripwire)}
             </div>
           </details>
@@ -1106,9 +1117,8 @@
                   ${previewOut.tripwire && previewOut.tripwire !== 'none' ? `<span class="badge badge-cyan">${tripwireShort(previewOut.tripwire)}</span>` : ''}
                   ${ui.devMode ? `<span class="badge badge-slate">Witness v${previewOut.witnessVersion}</span>` : ''}
                 </div>
-                <div class="addr-box">${esc(previewOut.address)}</div>
+                ${renderCopyAddressBox(previewOut.address, '8px 0 10px')}
                 <div class="action-row">
-                  <button class="btn btn-secondary btn-sm" data-copy="${esc(previewOut.address)}">Copy Address</button>
                   ${record ? `<button class="btn btn-btc btn-sm" id="btn-faucet-fund">+ Simulate +0.25 BTC Deposit</button>` : ''}
                 </div>
               </div>
@@ -2196,18 +2206,13 @@
       </div>
 
       <!-- Live Resulting P2MR Address -->
-      <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
-        <div style="min-width:0;flex:1;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <strong>Live Vault Address</strong>
-            <span class="badge badge-emerald">Updates live with recipe</span>
-            ${ui.devMode ? `<span class="badge badge-slate">P2MR v2 · Leaf 0xc0 · Depth ${vault.depth}</span>` : ''}
-          </div>
-          <div class="addr-box" style="margin:8px 0 0;">${esc(vault.address)}</div>
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong>Live Vault Address</strong>
+          <span class="badge badge-emerald">Updates live with recipe</span>
+          ${ui.devMode ? `<span class="badge badge-slate">P2MR v2 · Leaf 0xc0 · Depth ${vault.depth}</span>` : ''}
         </div>
-        <div class="action-row">
-          <button class="btn btn-secondary btn-sm" data-copy="${esc(vault.address)}">Copy Address</button>
-        </div>
+        ${renderCopyAddressBox(vault.address, '10px 0 0')}
       </div>
     `;
   }
@@ -2362,6 +2367,24 @@
 
     root.querySelectorAll('[data-copy]').forEach((el) => {
       el.addEventListener('click', () => copyText(el.dataset.copy, 'Address'));
+    });
+
+    root.querySelectorAll('[data-copy-box]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const text = el.dataset.copyBox;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        el.classList.add('copied');
+        const iconSlot = el.querySelector('.addr-copy-icon');
+        if (iconSlot) iconSlot.innerHTML = ICON_CHECK;
+        showToast('Address copied to clipboard');
+        clearTimeout(el._copyTimer);
+        el._copyTimer = setTimeout(() => {
+          el.classList.remove('copied');
+          if (iconSlot) iconSlot.innerHTML = ICON_COPY;
+        }, 2000);
+      });
     });
 
     root.querySelectorAll('[data-inspect-tx]').forEach((el) => {
