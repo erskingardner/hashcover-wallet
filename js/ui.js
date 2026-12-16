@@ -34,7 +34,7 @@
     // Coins filter
     utxoFilter: 'all',
     // Vault Studio Visual Playground state
-    studioLens: 'doors', // 'doors' | 'flow' | 'merkle'
+    studioLens: 'flow', // Default to Spend Paths ('flow' | 'doors' | 'merkle')
     studioSituation: {
       fastCracked: false,
       strongerCracked: false,
@@ -46,8 +46,8 @@
     studioFeeRate: 8,
     studioPreset: 'hybrid-and', // preset id or 'custom'
     studioDoors: [
-      { id: 'd1', name: 'Everyday Dual-Lock Door', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: false },
-      { id: 'd2', name: 'Quantum Escape Door', locks: ['shrincs'], timelockDays: 0, tripwire: false }
+      { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: true },
+      { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
     ]
   };
 
@@ -1373,36 +1373,36 @@
   // --- VIEW: VAULT STUDIO (3-ZONE VISUAL PLAYGROUND) ---
   const STUDIO_PRESETS = {
     'hybrid-and': {
-      label: 'Dual-Lock (Fast + Stronger) + Quantum',
-      desc: 'Door 1 stacks BOTH Fast & Stronger locks (AND), while Door 2 is a Quantum-Proof escape.',
+      label: 'Hybrid (Fast + Stronger) + Quantum',
+      desc: 'Path 1 is a single Hybrid lock requiring BOTH Fast & Stronger signatures together (with Tripwire armed), while Path 2 is a Quantum-Proof fallback.',
       doors: [
-        { id: 'd1', name: 'Everyday Dual-Lock Door', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: false },
-        { id: 'd2', name: 'Quantum Escape Door', locks: ['shrincs'], timelockDays: 0, tripwire: false }
+        { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: true },
+        { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
       ]
     },
     'liana-escape': {
       label: 'Time-Delayed Recovery (Liana-style)',
-      desc: 'Door 1 is a cheap daily lock with Tripwire; Door 2 unlocks via Quantum-Proof key after a 90-day wait.',
+      desc: 'Path 1 is a fast daily spend path (with Tripwire armed); Path 2 requires waiting 90 days AND signing with your Quantum-Proof key.',
       doors: [
-        { id: 'd1', name: 'Daily Spending Door', locks: ['secp256k1'], timelockDays: 0, tripwire: true },
+        { id: 'd1', name: 'Daily Spending Path', locks: ['secp256k1'], timelockDays: 0, tripwire: true },
         { id: 'd2', name: '90-Day Quantum Recovery', locks: ['shrincs'], timelockDays: 90, tripwire: false }
       ]
     },
     'three-tier': {
-      label: '3-Door Ladder (Fast / Stronger / Quantum)',
-      desc: 'Three separate OR doors stepping from Fast → Stronger → Quantum-Proof, with Tripwires on ECC doors.',
+      label: '3-Path Ladder (Fast / Stronger / Quantum)',
+      desc: 'Three alternative Spend Paths stepping from Fast → Stronger → Quantum-Proof, contrasting Tripwire-armed vs. unguarded paths.',
       doors: [
-        { id: 'd1', name: 'Fast Everyday Door', locks: ['secp256k1'], timelockDays: 0, tripwire: true },
-        { id: 'd2', name: 'Stronger Bridge Door', locks: ['p521'], timelockDays: 0, tripwire: true },
-        { id: 'd3', name: 'Quantum-Proof Door', locks: ['shrincs'], timelockDays: 0, tripwire: false }
+        { id: 'd1', name: 'Fast Path (Tripwire)', locks: ['secp256k1'], timelockDays: 0, tripwire: true },
+        { id: 'd2', name: 'Stronger Path (Tripwire)', locks: ['p521'], timelockDays: 0, tripwire: true },
+        { id: 'd3', name: 'Quantum-Proof Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
       ]
     },
     'paranoid-dual': {
       label: 'Defense-in-Depth (Stronger + Quantum)',
-      desc: 'Door 1 requires BOTH Stronger & Quantum-Proof keys simultaneously; Door 2 is a 1-year Quantum-only backup.',
+      desc: 'Path 1 is a Hybrid path requiring BOTH Stronger & Quantum-Proof signatures together; Path 2 is a 1-year Quantum-only recovery path.',
       doors: [
-        { id: 'd1', name: 'Dual-Lock Vault Door', locks: ['p521', 'shrincs'], timelockDays: 0, tripwire: false },
-        { id: 'd2', name: '1-Year Quantum-Only Fallback', locks: ['shrincs'], timelockDays: 365, tripwire: false }
+        { id: 'd1', name: 'Hybrid Defense Vault', locks: ['p521', 'shrincs'], timelockDays: 0, tripwire: false },
+        { id: 'd2', name: '1-Year Quantum Fallback', locks: ['shrincs'], timelockDays: 365, tripwire: false }
       ]
     }
   };
@@ -1415,23 +1415,44 @@
     const isAttack = sit.fastCracked || sit.strongerCracked;
 
     const lockStates = leaf.locks.map((lk) => {
-      if (sit.tripwireTriggered && leaf.tripwire && (lk === 'secp256k1' || lk === 'p521')) {
-        return { kind: lk, status: 'tripped', text: 'Locked by Tripwire' };
+      const isEcc = lk === 'secp256k1' || lk === 'p521';
+      const hasTripwire = Boolean(leaf.tripwire && isEcc);
+      const isCracked = (lk === 'secp256k1' && sit.fastCracked) || (lk === 'p521' && sit.strongerCracked);
+
+      if (sit.tripwireTriggered && hasTripwire) {
+        return {
+          kind: lk,
+          hasTripwire: true,
+          status: 'tripped',
+          shortBadge: isAttack && isCracked ? 'TRIPWIRE · BLOCKED' : 'TRIPWIRE · OFF',
+          text: isAttack && isCracked ? 'Locked off by Tripwire (attack stopped!)' : 'Locked off by Tripwire'
+        };
       }
       if (isAttack) {
-        if (lk === 'secp256k1') {
-          return sit.fastCracked
-            ? { kind: lk, status: 'cracked', text: 'Cracked!' }
-            : { kind: lk, status: 'holding', text: 'Holds Firm' };
+        if (isCracked) {
+          return {
+            kind: lk,
+            hasTripwire,
+            status: 'cracked',
+            shortBadge: hasTripwire ? 'CRACKED (UNTRIPPED)' : 'CRACKED!',
+            text: hasTripwire ? 'Cracked — Tripwire not triggered yet!' : 'Cracked by attacker!'
+          };
         }
-        if (lk === 'p521') {
-          return sit.strongerCracked
-            ? { kind: lk, status: 'cracked', text: 'Cracked!' }
-            : { kind: lk, status: 'holding', text: 'Holds Firm' };
-        }
-        return { kind: lk, status: 'holding', text: 'Quantum-Proof · Holds!' };
+        return {
+          kind: lk,
+          hasTripwire,
+          status: 'holding',
+          shortBadge: lk === 'shrincs' ? 'QUANTUM · HOLDS' : 'HOLDS FIRM',
+          text: lk === 'shrincs' ? 'Quantum-Proof — holds firm!' : 'Not cracked — holds firm!'
+        };
       }
-      return { kind: lk, status: 'open', text: 'Your Key Opens' };
+      return {
+        kind: lk,
+        hasTripwire,
+        status: 'open',
+        shortBadge: 'YOUR KEY · READY',
+        text: 'Your key opens'
+      };
     });
 
     const timeBlocked = leaf.timelockDays > 0 && !sit.timeElapsed;
@@ -1442,7 +1463,7 @@
         doorStatus: 'tripped',
         timeBlocked,
         lockStates,
-        summary: 'Sealed by Tripwire — neither attackers nor you can use this ECC door.'
+        summary: 'Path locked off by Tripwire — ECC spending disabled here.'
       };
     }
     if (timeBlocked) {
@@ -1450,7 +1471,7 @@
         doorStatus: 'waiting',
         timeBlocked: true,
         lockStates,
-        summary: `Locked for ${leaf.timelockDays} days — check "Wait Time Passed" to unlock.`
+        summary: `Locked until ${leaf.timelockDays}-day wait passes — check "Wait Time Passed" to test opening.`
       };
     }
     if (isAttack) {
@@ -1460,17 +1481,17 @@
         timeBlocked: false,
         lockStates,
         summary: allCracked
-          ? 'BREACHED! Every lock on this door was cracked.'
+          ? 'BREACHED! Every lock required on this path was cracked.'
           : (lockStates.some((l) => l.status === 'cracked')
-              ? 'BLOCKED! One lock cracked, but stacked AND lock held!'
-              : 'BLOCKED! Attacker cannot open any lock here.')
+              ? 'BLOCKED! One signature was cracked, but the hybrid companion lock held!'
+              : 'BLOCKED! Attacker cannot forge any signature on this path.')
       };
     }
     return {
       doorStatus: 'open',
       timeBlocked: false,
       lockStates,
-      summary: leaf.timelockDays > 0 ? `Wait time passed (${leaf.timelockDays}d) — open for you` : 'Ready for you to spend'
+      summary: leaf.timelockDays > 0 ? `${leaf.timelockDays}-day wait passed — path ready for you` : 'Single transaction spend path ready for you'
     };
   }
 
@@ -1573,121 +1594,204 @@
   function renderStudioFlowLens(vault, sit) {
     const isAttack = sit.fastCracked || sit.strongerCracked;
     const count = vault.leaves.length;
-    const rowH = 104;
-    const svgH = Math.max(240, count * rowH + 60);
-    const svgW = 860;
+    const rowH = 132;
+    const svgH = Math.max(270, count * rowH + 56);
+    const svgW = 880;
     const midY = svgH / 2;
-    const startX = 108;
-    const pipeLeft = 174;
-    const pipeRight = 686;
-    const endX = 752;
+    const startX = 112;
+    const pipeLeft = 186;
+    const pipeRight = 694;
+    const endX = 768;
 
     const evals = vault.leaves.map((leaf) => ({ leaf, ev: evaluateStudioDoor(leaf, sit) }));
     const anyBreached = evals.some((x) => x.ev.doorStatus === 'breached');
     const anyOpenForUser = evals.some((x) => x.ev.doorStatus === 'open');
 
-    let pipesSvg = '';
+    let pathsSvg = '';
     evals.forEach(({ leaf, ev }, i) => {
-      const y = 60 + i * rowH + (svgH - (count * rowH + 60)) / 2;
+      const y = 66 + i * rowH + (svgH - (count * rowH + 56)) / 2;
       const isSelected = !isAttack && ev.doorStatus === 'open' && ui.studioActiveDoorId === leaf.id;
       const strokeW = Math.min(7, Math.max(3, Math.round(leaf.vbytes / 50)));
 
-      const fullTrack = `M ${startX} ${midY} C ${startX + 38} ${midY}, ${pipeLeft - 38} ${y}, ${pipeLeft} ${y} L ${pipeRight} ${y} C ${pipeRight + 38} ${y}, ${endX - 38} ${midY}, ${endX} ${midY}`;
-      pipesSvg += `<path d="${fullTrack}" fill="none" stroke="#1b2433" stroke-width="${strokeW + 5}" stroke-linecap="round"/>`;
-
-      const gates = [];
+      // Build conditions inside ONE unified spend-path block (divided by dotted internal lines!)
+      const cells = [];
       if (leaf.timelockDays > 0) {
-        gates.push({
-          label: `${leaf.timelockDays}d Wait`,
-          status: ev.timeBlocked ? 'waiting' : (isAttack ? 'cracked' : 'open')
+        cells.push({
+          title: `Wait ${leaf.timelockDays} Days`,
+          status: ev.timeBlocked ? 'waiting' : (isAttack ? 'cracked' : 'open'),
+          statusText: ev.timeBlocked ? `LOCKED (${leaf.timelockDays}d)` : 'WAIT PASSED',
+          subTag: 'Time Delay',
+          subColor: '#fcd34d'
         });
       }
-      ev.lockStates.forEach((ls) => gates.push({ label: lockDisplayName(ls.kind), status: ls.status }));
+      ev.lockStates.forEach((ls) => {
+        const isEcc = ls.kind === 'secp256k1' || ls.kind === 'p521';
+        let subTag = 'Hash-Based (PQ)';
+        let subColor = '#6ee7b7';
+        if (isEcc) {
+          if (ls.hasTripwire) {
+            subTag = sit.tripwireTriggered ? 'Tripwire: FIRED' : 'Tripwire: Armed';
+            subColor = '#67e8f9';
+          } else {
+            subTag = 'No Tripwire';
+            subColor = '#64748b';
+          }
+        }
+        cells.push({
+          title: lockDisplayName(ls.kind),
+          status: ls.status,
+          statusText: ls.shortBadge,
+          subTag,
+          subColor
+        });
+      });
 
-      const boxW = gates.length >= 4 ? 106 : (gates.length === 3 ? 118 : 134);
-      const halfW = boxW / 2;
-      const innerStart = pipeLeft + halfW + 14;
-      const innerEnd = pipeRight - halfW - 14;
-      const step = gates.length > 1 ? (innerEnd - innerStart) / (gates.length - 1) : 0;
+      const isHybrid = cells.length > 1;
+      const cellW = cells.length >= 4 ? 118 : (cells.length === 3 ? 148 : (cells.length === 2 ? 196 : 250));
+      const blockW = cellW * cells.length;
+      const blockH = 74;
+      const blockX = (pipeLeft + pipeRight) / 2 - blockW / 2;
+      const blockY = y - blockH / 2;
+      const blockRight = blockX + blockW;
 
-      const gateXs = gates.map((_, gIdx) =>
-        gates.length === 1 ? (pipeLeft + pipeRight) / 2 : innerStart + gIdx * step
-      );
+      // Left entry curve (YOUR COIN -> left edge of unified path block)
+      const leftConduit = `M ${startX} ${midY} C ${startX + 40} ${midY}, ${pipeLeft - 36} ${y}, ${pipeLeft} ${y} L ${blockX} ${y}`;
+      // Right exit curve (right edge of unified path block -> SPEND / OUTCOME)
+      const rightConduit = `M ${blockRight} ${y} L ${pipeRight} ${y} C ${pipeRight + 36} ${y}, ${endX - 40} ${midY}, ${endX} ${midY}`;
 
-      const firstBlockIdx = gates.findIndex((g) => g.status === 'holding' || g.status === 'tripped' || g.status === 'waiting');
+      // Background dark conduit tracks
+      pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#1b2433" stroke-width="${strokeW + 5}" stroke-linecap="round"/>`;
+      pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1b2433" stroke-width="${strokeW + 5}" stroke-linecap="round"/>`;
 
+      // Active flow colors on left entry & right exit!
+      const pathPasses = (!isAttack && ev.doorStatus === 'open') || (isAttack && ev.doorStatus === 'breached');
       if (!isAttack) {
-        if (firstBlockIdx === -1 && isSelected) {
-          pipesSvg += `<path d="${fullTrack}" fill="none" stroke="#10b981" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
-        } else if (firstBlockIdx !== -1) {
-          const stopX = gateXs[firstBlockIdx] - halfW;
-          const partialTrack = `M ${startX} ${midY} C ${startX + 38} ${midY}, ${pipeLeft - 38} ${y}, ${pipeLeft} ${y} L ${stopX} ${y}`;
-          const col = gates[firstBlockIdx].status === 'tripped' ? '#06b6d4' : '#f59e0b';
-          pipesSvg += `<path d="${partialTrack}" fill="none" stroke="${col}" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.5"/>`;
+        if (isSelected && pathPasses) {
+          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#10b981" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
+          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#10b981" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
+        } else if (ev.doorStatus === 'tripped') {
+          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#06b6d4" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.5"/>`;
+          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1e293b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.35"/>`;
+        } else if (ev.doorStatus === 'waiting') {
+          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#f59e0b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.55"/>`;
+          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1e293b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.35"/>`;
         } else {
-          pipesSvg += `<path d="${fullTrack}" fill="none" stroke="#334155" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.45"/>`;
+          pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#334155" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.55"/>`;
+          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#334155" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.55"/>`;
         }
       } else {
-        if (firstBlockIdx === -1) {
-          pipesSvg += `<path d="${fullTrack}" fill="none" stroke="#ef4444" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
+        // Attack scenario: red flow enters the left of every path, and ONLY exits the right if BREACHED!
+        pathsSvg += `<path d="${leftConduit}" fill="none" stroke="#ef4444" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active" opacity="${ev.doorStatus === 'breached' ? 1 : 0.7}"/>`;
+        if (ev.doorStatus === 'breached') {
+          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#ef4444" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active"/>`;
         } else {
-          const stopX = gateXs[firstBlockIdx] - halfW;
-          const partialTrack = `M ${startX} ${midY} C ${startX + 38} ${midY}, ${pipeLeft - 38} ${y}, ${pipeLeft} ${y} L ${stopX} ${y}`;
-          pipesSvg += `<path d="${partialTrack}" fill="none" stroke="#ef4444" stroke-width="${strokeW}" stroke-linecap="round" class="flow-active" opacity="0.72"/>`;
+          pathsSvg += `<path d="${rightConduit}" fill="none" stroke="#1e293b" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.35"/>`;
         }
       }
 
-      gates.forEach((g, gIdx) => {
-        const gx = gateXs[gIdx];
-        const gStroke = g.status === 'cracked' ? '#ef4444'
-          : (g.status === 'holding' ? '#10b981'
-            : (g.status === 'tripped' ? '#06b6d4'
-              : (g.status === 'waiting' ? '#f59e0b' : (isSelected ? '#10b981' : '#475569'))));
-        const gFill = g.status === 'cracked' ? '#2c1216'
-          : (g.status === 'holding' ? '#0b261d'
-            : (g.status === 'tripped' ? '#0b222c'
-              : (g.status === 'waiting' ? '#261b0b' : '#0f172a')));
-        const badgeTxt = g.status === 'cracked' ? 'CRACKED'
-          : (g.status === 'holding' ? 'BLOCKED'
-            : (g.status === 'tripped' ? 'TRIPPED'
-              : (g.status === 'waiting' ? 'WAITING' : 'PASS')));
+      // Outer unified container styling
+      let outerStroke = '#475569';
+      let outerFill = '#0f172a';
+      let headerPillText = isHybrid ? `HYBRID · ALL ${cells.length} REQUIRED` : 'SINGLE LOCK';
+      let headerPillBg = '#1e293b';
+      let headerPillFg = '#cbd5e1';
 
-        pipesSvg += `
-          <g class="studio-node-clickable" data-studio-walk-door="${esc(leaf.id)}">
-            <rect x="${gx - halfW}" y="${y - 23}" width="${boxW}" height="46" rx="10" fill="${gFill}" stroke="${gStroke}" stroke-width="1.8"/>
-            <text x="${gx}" y="${y - 4}" text-anchor="middle" fill="#f1f5f9" font-size="${gates.length >= 4 ? '10.5' : '11.5'}" font-weight="600">${esc(g.label)}</text>
-            <text x="${gx}" y="${y + 13}" text-anchor="middle" fill="${gStroke}" font-size="9.5" font-family="monospace" font-weight="700">${badgeTxt}</text>
-          </g>
+      if (ev.doorStatus === 'breached') {
+        outerStroke = '#ef4444'; outerFill = '#240f14';
+        headerPillText = isHybrid ? 'HYBRID BREACHED · ALL CRACKED' : 'BREACHED!';
+        headerPillBg = '#45121a'; headerPillFg = '#fca5a5';
+      } else if (ev.doorStatus === 'tripped') {
+        outerStroke = '#06b6d4'; outerFill = '#0a1f28';
+        headerPillText = isAttack ? 'SAVED BY TRIPWIRE' : 'TRIPWIRE · PATH OFF';
+        headerPillBg = '#0d3140'; headerPillFg = '#67e8f9';
+      } else if (ev.doorStatus === 'waiting') {
+        outerStroke = '#f59e0b'; outerFill = '#21190b';
+        headerPillText = `TIME-LOCKED · ${leaf.timelockDays}d WAIT`;
+        headerPillBg = '#3b290b'; headerPillFg = '#fde68a';
+      } else if (ev.doorStatus === 'held') {
+        outerStroke = '#10b981'; outerFill = '#0b221a';
+        headerPillText = isHybrid ? 'HYBRID HELD · ATTACK BLOCKED' : 'BLOCKED · SAFE';
+        headerPillBg = '#0f3628'; headerPillFg = '#6ee7b7';
+      } else if (isSelected) {
+        outerStroke = '#10b981'; outerFill = '#0c231b';
+        headerPillText = isHybrid ? `ACTIVE HYBRID · ALL ${cells.length} SIGNED TOGETHER` : 'ACTIVE SPEND PATH';
+        headerPillBg = '#0f3628'; headerPillFg = '#6ee7b7';
+      }
+
+      const feeSats = leaf.vbytes * ui.studioFeeRate;
+      const centerX = (pipeLeft + pipeRight) / 2;
+
+      // Path title & fee caption above the unified block
+      pathsSvg += `
+        <text x="${centerX}" y="${blockY - 12}" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">
+          Spend Path ${i + 1}: ${esc(leaf.name)} · <tspan fill="#6ee7b7" font-family="monospace">${M.formatUsd(feeSats)}${ui.devMode ? ` (${leaf.vbytes} vB)` : ''}</tspan>
+        </text>
+      `;
+
+      // Unified single-transaction Spend Path Block
+      pathsSvg += `<g class="studio-node-clickable" data-studio-walk-door="${esc(leaf.id)}">`;
+      pathsSvg += `<rect x="${blockX}" y="${blockY}" width="${blockW}" height="${blockH}" rx="12" fill="${outerFill}" stroke="${outerStroke}" stroke-width="2"/>`;
+
+      // Individual condition cells separated by internal vertical DOTTED lines!
+      cells.forEach((c, cIdx) => {
+        const cx = blockX + cIdx * cellW;
+        const cellMidX = cx + cellW / 2;
+
+        // Subtle per-cell status tint so in a Hybrid block you immediately see which half cracked vs which half held!
+        let tintFill = 'transparent';
+        let statusCol = '#94a3b8';
+        if (c.status === 'cracked') { tintFill = 'rgba(239, 68, 68, 0.14)'; statusCol = '#fca5a5'; }
+        else if (c.status === 'holding') { tintFill = 'rgba(16, 185, 129, 0.14)'; statusCol = '#6ee7b7'; }
+        else if (c.status === 'tripped') { tintFill = 'rgba(6, 182, 212, 0.14)'; statusCol = '#67e8f9'; }
+        else if (c.status === 'waiting') { tintFill = 'rgba(245, 158, 11, 0.13)'; statusCol = '#fde68a'; }
+        else if (isSelected) { statusCol = '#6ee7b7'; }
+
+        if (tintFill !== 'transparent') {
+          pathsSvg += `<rect x="${cx + 2}" y="${blockY + 2}" width="${cellW - 4}" height="${blockH - 4}" rx="10" fill="${tintFill}"/>`;
+        }
+
+        // Dotted vertical divider between stacked AND conditions inside the SAME block!
+        if (cIdx > 0) {
+          pathsSvg += `<line x1="${cx}" y1="${blockY + 8}" x2="${cx}" y2="${blockY + blockH - 8}" stroke="${outerStroke}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.8"/>`;
+          // Small "+ AND" badge centered right on the dotted line
+          pathsSvg += `<rect x="${cx - 14}" y="${y - 9}" width="28" height="18" rx="5" fill="#090d13" stroke="${outerStroke}" stroke-width="1"/>`;
+          pathsSvg += `<text x="${cx}" y="${y + 3}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-family="monospace" font-weight="700">AND</text>`;
+        }
+
+        pathsSvg += `
+          <text x="${cellMidX}" y="${blockY + 22}" text-anchor="middle" fill="#f1f5f9" font-size="${cells.length >= 4 ? '10.5' : '12'}" font-weight="700">${esc(c.title)}</text>
+          <text x="${cellMidX}" y="${blockY + 41}" text-anchor="middle" fill="${statusCol}" font-size="9.5" font-family="monospace" font-weight="700">${esc(c.statusText)}</text>
+          <text x="${cellMidX}" y="${blockY + 59}" text-anchor="middle" fill="${c.subColor}" font-size="9.2" font-weight="600">${esc(c.subTag)}</text>
         `;
       });
 
-      const feeSats = leaf.vbytes * ui.studioFeeRate;
-      const pipeMidX = (pipeLeft + pipeRight) / 2;
-      pipesSvg += `
-        <text x="${pipeMidX}" y="${y - 31}" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">
-          Door ${i + 1}: ${esc(leaf.name)} · ${M.formatUsd(feeSats)}${ui.devMode ? ` (${leaf.vbytes} vB)` : ''}
-        </text>
+      // Small bottom pill badge naming whether this block is a Hybrid / Blocked / Breached / Tripwire path
+      const pillW = Math.min(blockW - 12, Math.max(118, headerPillText.length * 6.4 + 18));
+      pathsSvg += `
+        <rect x="${centerX - pillW / 2}" y="${blockY + blockH - 9}" width="${pillW}" height="18" rx="9" fill="${headerPillBg}" stroke="${outerStroke}" stroke-width="1"/>
+        <text x="${centerX}" y="${blockY + blockH + 3}" text-anchor="middle" fill="${headerPillFg}" font-size="8.8" font-family="monospace" font-weight="700">${esc(headerPillText)}</text>
       `;
+      pathsSvg += `</g>`;
     });
 
     const rightColor = isAttack ? (anyBreached ? '#ef4444' : '#10b981') : (anyOpenForUser ? '#10b981' : '#f59e0b');
     const rightTitle = isAttack ? (anyBreached ? 'BREACHED!' : 'SAFE · BLOCKED') : (anyOpenForUser ? 'SPEND' : 'LOCKED');
-    const rightSub = isAttack ? (anyBreached ? 'Weak door opened' : 'All pipes stopped') : (anyOpenForUser ? 'Authorized' : 'No door open');
+    const rightSub = isAttack ? (anyBreached ? 'Weak path opened' : 'All paths held') : (anyOpenForUser ? '1 Tx · Authorized' : 'No path open');
 
     return `
       <div class="callout" style="font-size:12.5px;">
-        <strong>Logic Flow Pipes:</strong> Parallel pipes = <strong>OR</strong> (flow only needs <em>one</em> open pipe). Valves in a row = <strong>AND</strong> (flow stops dead at the first holding, tripped, or waiting valve). Click any open pipe to select it.
+        <strong>How Spend Paths Work:</strong> Each branch is an alternative <strong>Spend Path (OR)</strong>—you only need <em>one</em> path to spend in a single Bitcoin transaction. When a block is split by a <strong>dotted AND divider</strong>, it’s a <strong>Hybrid path</strong>: all sides inside that block must be satisfied together in the same transaction. Click any open path to select it.
       </div>
       <div class="svg-stage">
-        <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Vault logic flow diagram">
-          ${pipesSvg}
-          <rect x="12" y="${midY - 34}" width="96" height="68" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
-          <text x="60" y="${midY - 4}" text-anchor="middle" fill="#f7931a" font-size="11.5" font-weight="700">YOUR COIN</text>
-          <text x="60" y="${midY + 14}" text-anchor="middle" fill="#94a3b8" font-size="10">1.00 BTC</text>
+        <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Spend paths diagram">
+          ${pathsSvg}
+          <rect x="12" y="${midY - 36}" width="100" height="72" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
+          <text x="62" y="${midY - 5}" text-anchor="middle" fill="#f7931a" font-size="11.5" font-weight="700">YOUR COIN</text>
+          <text x="62" y="${midY + 13}" text-anchor="middle" fill="#94a3b8" font-size="10">1.00 BTC</text>
 
-          <rect x="${endX}" y="${midY - 34}" width="96" height="68" rx="14" fill="#101826" stroke="${rightColor}" stroke-width="2"/>
-          <text x="${endX + 48}" y="${midY - 3}" text-anchor="middle" fill="${rightColor}" font-size="10.5" font-weight="700">${rightTitle}</text>
-          <text x="${endX + 48}" y="${midY + 14}" text-anchor="middle" fill="#94a3b8" font-size="9.2">${rightSub}</text>
+          <rect x="${endX}" y="${midY - 36}" width="100" height="72" rx="14" fill="#101826" stroke="${rightColor}" stroke-width="2"/>
+          <text x="${endX + 50}" y="${midY - 4}" text-anchor="middle" fill="${rightColor}" font-size="10.5" font-weight="700">${rightTitle}</text>
+          <text x="${endX + 50}" y="${midY + 13}" text-anchor="middle" fill="#94a3b8" font-size="9.2">${rightSub}</text>
         </svg>
       </div>
     `;
@@ -1794,7 +1898,7 @@
         let opacity = 1;
         let subColor = '#94a3b8';
         let subLabel = isRoot ? `${vault.hrp}1z… (Public Address)` : `Hash: ${pt.node.hash.slice(0, 10)}…`;
-        let title = isRoot ? 'P2MR Address Seal (32B Root)' : (isLeaf ? `Door ${pt.i + 1}: ${leafObj.name.slice(0, 18)}` : 'Combined Branch Hash');
+        let title = isRoot ? 'P2MR Address Seal (32B Root)' : (isLeaf ? `Path ${pt.i + 1}: ${leafObj.name.slice(0, 18)}` : 'Combined Branch Hash');
 
         if (isAttack) {
           if (isRoot) {
@@ -1985,12 +2089,12 @@
           ` : `
             <div class="custom-builder-bar">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:12px;font-weight:600;">Building Blocks: <span class="text-muted" style="font-weight:400;">Doors = OR · Locks on same door = AND</span></span>
-                ${ui.studioDoors.length < 4 ? `<button class="btn btn-secondary btn-sm" id="btn-studio-add-door">+ Add Door (OR)</button>` : ''}
+                <span style="font-size:12px;font-weight:600;">Building Blocks: <span class="text-muted" style="font-weight:400;">Spend Paths = OR · Multiple locks on one path = Hybrid (AND)</span></span>
+                ${ui.studioDoors.length < 4 ? `<button class="btn btn-secondary btn-sm" id="btn-studio-add-door">+ Add Spend Path (OR)</button>` : ''}
               </div>
               ${ui.studioDoors.map((door, idx) => `
                 <div class="custom-door-row">
-                  <div style="font-size:12.5px;font-weight:600;">Door ${idx + 1}</div>
+                  <div style="font-size:12.5px;font-weight:600;">Path ${idx + 1}</div>
                   <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
                     <button class="lock-chip ${door.locks.includes('secp256k1') ? 'on' : ''}" data-studio-toggle-lock="${esc(door.id)}:secp256k1">
                       ${door.locks.includes('secp256k1') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSIG (secp)' : 'Fast Lock'}
@@ -2073,17 +2177,17 @@
 
       <!-- Zone 3: Visualization Switcher & Canvas -->
       <div class="studio-lens-bar">
-        <button class="lens-btn ${ui.studioLens === 'doors' ? 'active' : ''}" data-studio-lens="doors">
-          <div class="lens-btn-title"><span>1. Vault Doors &amp; Deadbolts</span><span class="badge badge-emerald">Spatial</span></div>
-          <div class="lens-btn-desc">Doors = OR paths. Stacked deadbolts on one door = AND locks.</div>
-        </button>
         <button class="lens-btn ${ui.studioLens === 'flow' ? 'active' : ''}" data-studio-lens="flow">
-          <div class="lens-btn-title"><span>2. Logic Flow Pipes</span><span class="badge badge-cyan">Flow</span></div>
-          <div class="lens-btn-desc">Parallel pipes = OR. Inline valves = AND. Watch flow stop at holding locks.</div>
+          <div class="lens-btn-title"><span>1. Spend Paths</span><span class="badge badge-emerald">Default</span></div>
+          <div class="lens-btn-desc">Each branch is a Spend Path (OR). Dotted dividers inside a block show Hybrid locks (AND) signed together.</div>
+        </button>
+        <button class="lens-btn ${ui.studioLens === 'doors' ? 'active' : ''}" data-studio-lens="doors">
+          <div class="lens-btn-title"><span>2. Vault Doors</span><span class="badge badge-cyan">Cards</span></div>
+          <div class="lens-btn-desc">Card breakdown of each Spend Path’s stacked requirements, Tripwire status, and fee.</div>
         </button>
         <button class="lens-btn ${ui.studioLens === 'merkle' ? 'active' : ''}" data-studio-lens="merkle">
           <div class="lens-btn-title"><span>3. Merkle Privacy Fold</span><span class="badge badge-violet">Tree</span></div>
-          <div class="lens-btn-desc">See all doors fold into one <code>${s.network === 'mainnet' ? 'bc1z' : 'tb1z'}</code> seal and stay hidden on spend.</div>
+          <div class="lens-btn-desc">See all Spend Paths fold into one <code>${s.network === 'mainnet' ? 'bc1z' : 'tb1z'}</code> seal and stay hidden on spend.</div>
         </button>
       </div>
 
@@ -2598,7 +2702,7 @@
         ui.studioPreset = 'custom';
         ui.studioDoors.push({
           id: `d-${Date.now()}`,
-          name: `Custom Door ${n}`,
+          name: `Custom Path ${n}`,
           locks: ['p521'],
           timelockDays: 0,
           tripwire: false
