@@ -38,17 +38,15 @@
     studioSituation: {
       fastCracked: false,
       strongerCracked: false,
-      tripwireTriggered: false,
-      timeElapsed: false
+      tripwireTriggered: false
     },
     studioActiveDoorId: 'd1',
-    studioSealed: false,
     studioFeeRate: 8,
     studioPreset: 'hybrid-and', // preset id or 'custom'
     studioRecipeOpen: false,
     studioDoors: [
-      { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: true },
-      { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
+      { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], tripwire: true },
+      { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], tripwire: false }
     ]
   };
 
@@ -1387,39 +1385,39 @@
       label: 'Hybrid (Fast + Stronger) + Quantum',
       desc: 'Path 1 is a single Hybrid lock requiring BOTH Fast & Stronger signatures together (with Tripwire armed), while Path 2 is a Quantum-Proof fallback.',
       doors: [
-        { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], timelockDays: 0, tripwire: true },
-        { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
-      ]
-    },
-    'liana-escape': {
-      label: 'Time-Delayed Recovery (Liana-style)',
-      desc: 'Path 1 is a fast daily spend path (with Tripwire armed); Path 2 requires waiting 90 days AND signing with your Quantum-Proof key.',
-      doors: [
-        { id: 'd1', name: 'Daily Spending Path', locks: ['secp256k1'], timelockDays: 0, tripwire: true },
-        { id: 'd2', name: '90-Day Quantum Recovery', locks: ['shrincs'], timelockDays: 90, tripwire: false }
+        { id: 'd1', name: 'Hybrid Everyday Path', locks: ['secp256k1', 'p521'], tripwire: true },
+        { id: 'd2', name: 'Quantum Escape Path', locks: ['shrincs'], tripwire: false }
       ]
     },
     'three-tier': {
       label: '3-Path Ladder (Fast / Stronger / Quantum)',
-      desc: 'Three alternative Spend Paths stepping from Fast → Stronger → Quantum-Proof, contrasting Tripwire-armed vs. unguarded paths.',
+      desc: 'Three alternative Spend Paths stepping from Fast → Stronger → Quantum-Proof, with Tripwires armed on both ECC paths.',
       doors: [
-        { id: 'd1', name: 'Fast Path (Tripwire)', locks: ['secp256k1'], timelockDays: 0, tripwire: true },
-        { id: 'd2', name: 'Stronger Path (Tripwire)', locks: ['p521'], timelockDays: 0, tripwire: true },
-        { id: 'd3', name: 'Quantum-Proof Path', locks: ['shrincs'], timelockDays: 0, tripwire: false }
+        { id: 'd1', name: 'Fast Path (Tripwire)', locks: ['secp256k1'], tripwire: true },
+        { id: 'd2', name: 'Stronger Path (Tripwire)', locks: ['p521'], tripwire: true },
+        { id: 'd3', name: 'Quantum-Proof Path', locks: ['shrincs'], tripwire: false }
+      ]
+    },
+    'minimal-hybrid': {
+      label: 'Minimal HashCover (Fast OR Quantum)',
+      desc: 'Simplest opt-in setup: cheap Fast Lock everyday path (no Tripwire) paired directly with a Quantum-Proof backup path.',
+      doors: [
+        { id: 'd1', name: 'Fast Everyday Path', locks: ['secp256k1'], tripwire: false },
+        { id: 'd2', name: 'Quantum-Proof Backup', locks: ['shrincs'], tripwire: false }
       ]
     },
     'paranoid-dual': {
       label: 'Defense-in-Depth (Stronger + Quantum)',
-      desc: 'Path 1 is a Hybrid path requiring BOTH Stronger & Quantum-Proof signatures together; Path 2 is a 1-year Quantum-only recovery path.',
+      desc: 'Path 1 requires BOTH Stronger & Quantum-Proof signatures together; Path 2 is a Quantum-only fallback (zero secp256k1).',
       doors: [
-        { id: 'd1', name: 'Hybrid Defense Vault', locks: ['p521', 'shrincs'], timelockDays: 0, tripwire: false },
-        { id: 'd2', name: '1-Year Quantum Fallback', locks: ['shrincs'], timelockDays: 365, tripwire: false }
+        { id: 'd1', name: 'Hybrid Defense Vault', locks: ['p521', 'shrincs'], tripwire: false },
+        { id: 'd2', name: 'Quantum-Only Fallback', locks: ['shrincs'], tripwire: false }
       ]
     }
   };
 
   function isStudioNormal(sit) {
-    return !sit.fastCracked && !sit.strongerCracked && !sit.tripwireTriggered && !sit.timeElapsed;
+    return !sit.fastCracked && !sit.strongerCracked && !sit.tripwireTriggered;
   }
 
   function evaluateStudioDoor(leaf, sit) {
@@ -1466,31 +1464,19 @@
       };
     });
 
-    const timeBlocked = leaf.timelockDays > 0 && !sit.timeElapsed;
     const anyTripped = lockStates.some((l) => l.status === 'tripped');
     const allCracked = lockStates.every((l) => l.status === 'cracked');
 
-    const ownerCanSpend = !anyTripped && !timeBlocked;
-    const attackerCanSteal = isAttack && !anyTripped && !timeBlocked && allCracked;
+    const ownerCanSpend = !anyTripped;
+    const attackerCanSteal = isAttack && !anyTripped && allCracked;
 
     if (anyTripped) {
       return {
         doorStatus: 'tripped',
         ownerCanSpend,
         attackerCanSteal,
-        timeBlocked,
         lockStates,
         summary: 'Path locked off by Tripwire — ECC spending disabled for everyone.'
-      };
-    }
-    if (timeBlocked) {
-      return {
-        doorStatus: 'waiting',
-        ownerCanSpend,
-        attackerCanSteal,
-        timeBlocked: true,
-        lockStates,
-        summary: `Locked until ${leaf.timelockDays}-day wait passes — check "Wait Time Passed" to test opening.`
       };
     }
     if (isAttack) {
@@ -1498,7 +1484,6 @@
         doorStatus: allCracked ? 'breached' : 'held',
         ownerCanSpend,
         attackerCanSteal,
-        timeBlocked: false,
         lockStates,
         summary: allCracked
           ? 'BREACHED! Every lock required on this path was cracked—an attacker can steal here.'
@@ -1511,9 +1496,8 @@
       doorStatus: 'open',
       ownerCanSpend,
       attackerCanSteal,
-      timeBlocked: false,
       lockStates,
-      summary: leaf.timelockDays > 0 ? `${leaf.timelockDays}-day wait passed — path ready for you` : 'Single transaction spend path ready for you'
+      summary: 'Single transaction spend path ready for you'
     };
   }
 
@@ -1532,7 +1516,7 @@
     const chamberMsg = isAttack
       ? (anyBreached
           ? `<strong class="text-rose">VAULT BREACHED!</strong> An attacker only needs <strong>ONE</strong> open weak door to drain the vault—try turning on <strong>Tripwire Triggered</strong> or stacking a second lock in Custom Builder!`
-          : `<strong class="text-emerald">VAULT HELD!</strong> Even under the selected break(s), every path either held with a second lock, was sealed by a Tripwire, or stayed time-locked.`)
+          : `<strong class="text-emerald">VAULT HELD!</strong> Even under the selected break(s), every path either held with a second lock or was sealed by a Tripwire.`)
       : (sit.tripwireTriggered
           ? `<strong>Tripwire Triggered:</strong> Tripwired ECC doors are sealed shut (cyan), while your remaining open doors stay spendable.`
           : `Your bitcoin sits inside one sealed vault. Tap <strong>ANY ONE</strong> open door to walk through it—all other doors stay hidden from Bitcoin.`);
@@ -1560,7 +1544,6 @@
           let statusPill = '';
           if (ev.doorStatus === 'breached') statusPill = '<span class="badge badge-rose">BREACHED</span>';
           else if (ev.doorStatus === 'tripped') statusPill = '<span class="badge badge-cyan">TRIPPED OFF</span>';
-          else if (ev.doorStatus === 'waiting') statusPill = `<span class="badge badge-amber">WAIT ${leaf.timelockDays}d</span>`;
           else if (ev.doorStatus === 'held') statusPill = '<span class="badge badge-emerald">BLOCKED</span>';
           else if (isSelected) statusPill = '<span class="badge badge-emerald">OPENED</span>';
           else if (isShadowed) statusPill = '<span class="badge badge-slate">HIDDEN</span>';
@@ -1580,14 +1563,6 @@
               </div>
 
               <div class="deadbolt-stack">
-                ${leaf.timelockDays > 0 ? `
-                  <div class="deadbolt-item ${ev.timeBlocked ? 'waiting' : 'open'}">
-                    <span>⏳ Wait ${leaf.timelockDays} Days</span>
-                    <span class="mono" style="font-size:10.5px;">${ev.timeBlocked ? 'Time-Locked' : 'Time Passed'}</span>
-                  </div>
-                  <div class="and-joiner">+ AND +</div>
-                ` : ''}
-
                 ${ev.lockStates.map((ls, lIdx) => `
                   <div class="deadbolt-item ${ls.status}">
                     <span><strong>${esc(lockDisplayName(ls.kind))}</strong></span>
@@ -1656,15 +1631,6 @@
       const attackLaneY = y + 11;
 
       const cells = [];
-      if (leaf.timelockDays > 0) {
-        cells.push({
-          title: `Wait ${leaf.timelockDays} Days`,
-          status: ev.timeBlocked ? 'waiting' : (isAttack ? 'cracked' : 'open'),
-          statusText: ev.timeBlocked ? `LOCKED (${leaf.timelockDays}d)` : 'WAIT PASSED',
-          subTag: 'Time Delay',
-          subColor: '#fcd34d'
-        });
-      }
       ev.lockStates.forEach((ls) => {
         const isEcc = ls.kind === 'secp256k1' || ls.kind === 'p521';
         let subTag = 'Hash-Based (PQ)';
@@ -1747,10 +1713,6 @@
         outerStroke = '#06b6d4'; outerFill = '#0a1f28';
         pillText = isAttack ? 'SAVED BY TRIPWIRE · PATH OFF' : 'TRIPWIRE · PATH OFF';
         pillBg = '#0d3140'; pillFg = '#67e8f9';
-      } else if (ev.doorStatus === 'waiting') {
-        outerStroke = '#f59e0b'; outerFill = '#21190b';
-        pillText = `TIME-LOCKED · ${leaf.timelockDays}d WAIT`;
-        pillBg = '#3b290b'; pillFg = '#fde68a';
       } else if (isAttack && ev.ownerCanSpend) {
         outerStroke = '#10b981'; outerFill = '#0b221a';
         pillText = isHybrid ? 'SAFE · YOU SPEND · ATTACK BLOCKED' : 'SAFE · YOU SPEND · ATTACK BLOCKED';
@@ -1903,14 +1865,14 @@
       ? `Custom Vault (${ui.studioDoors.length} Spend Path${ui.studioDoors.length === 1 ? '' : 's'})`
       : STUDIO_PRESETS[ui.studioPreset].label;
     const currentRecipeDesc = isCustom
-      ? 'Your custom mix of Spend Paths (OR), Hybrid stacked locks (AND), time delays, and Tripwires.'
+      ? 'Your custom mix of Spend Paths (OR), Hybrid stacked locks (AND), and Tripwires.'
       : STUDIO_PRESETS[ui.studioPreset].desc;
 
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Vault Studio <span class="sim-tag" style="vertical-align:middle;margin-left:6px;">Visual UX Playground</span></h1>
-          <p class="page-subtitle">Explore how Bitcoin P2MR Spend Paths, Hybrid locks, Time Delays, and Tripwires work together</p>
+          <p class="page-subtitle">Explore how Bitcoin P2MR Spend Paths, Hybrid locks, and Tripwires work together</p>
         </div>
       </div>
 
@@ -1955,7 +1917,7 @@
               <button type="button" class="recipe-option ${isCustom ? 'selected' : ''}" data-studio-preset="custom" role="option" aria-selected="${isCustom ? 'true' : 'false'}">
                 <div>
                   <div class="recipe-option-title">✎ Custom Builder</div>
-                  <div class="recipe-option-desc">Start from the current paths and freely add/remove Spend Paths (OR), Hybrid locks (AND), time delays, and Tripwires.</div>
+                  <div class="recipe-option-desc">Start from the current paths and freely add/remove Spend Paths (OR), Hybrid locks (AND), and Tripwires.</div>
                 </div>
                 <span class="badge ${isCustom ? 'badge-violet' : 'badge-slate'}">${isCustom ? 'Selected' : 'Custom'}</span>
               </button>
@@ -1981,9 +1943,6 @@
                   </button>
                   <button class="lock-chip ${door.locks.includes('shrincs') ? 'on-violet' : ''}" data-studio-toggle-lock="${esc(door.id)}:shrincs">
                     ${door.locks.includes('shrincs') ? '✓ ' : '+ '}${ui.devMode ? 'OP_CHECKSHRINCS' : 'Quantum-Proof'}
-                  </button>
-                  <button class="lock-chip ${door.timelockDays > 0 ? 'on-amber' : ''}" data-studio-cycle-time="${esc(door.id)}">
-                    ⏳ ${door.timelockDays > 0 ? `${door.timelockDays}d` : 'No Delay'}
                   </button>
                   ${(door.locks.includes('secp256k1') || door.locks.includes('p521')) ? `
                     <button class="lock-chip ${door.tripwire ? 'on-cyan' : ''}" data-studio-toggle-tripwire="${esc(door.id)}">
@@ -2032,14 +1991,6 @@
             <div>
               <div class="sit-toggle-title">Tripwire Triggered</div>
               <div class="sit-toggle-sub">Locks off ECC on tripwired paths</div>
-            </div>
-          </label>
-
-          <label class="sit-toggle ${sit.timeElapsed ? 'amber-on' : ''}">
-            <input type="checkbox" data-studio-sit="timeElapsed" ${sit.timeElapsed ? 'checked' : ''} />
-            <div>
-              <div class="sit-toggle-title">Wait Time Passed</div>
-              <div class="sit-toggle-sub">Unlocks time-delayed paths</div>
             </div>
           </label>
         </div>
@@ -2562,8 +2513,7 @@
         ui.studioSituation = {
           fastCracked: false,
           strongerCracked: false,
-          tripwireTriggered: false,
-          timeElapsed: false
+          tripwireTriggered: false
         };
         render();
       });
@@ -2601,7 +2551,6 @@
           id: `d-${Date.now()}`,
           name: `Custom Path ${n}`,
           locks: ['p521'],
-          timelockDays: 0,
           tripwire: false
         });
         render();
@@ -2632,18 +2581,6 @@
         } else {
           door.locks.push(lockKind);
         }
-        render();
-      });
-    });
-
-    root.querySelectorAll('[data-studio-cycle-time]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const door = ui.studioDoors.find((d) => d.id === el.dataset.studioCycleTime);
-        if (!door) return;
-        const cycle = [0, 30, 90, 365];
-        const nextIdx = (cycle.indexOf(door.timelockDays || 0) + 1) % cycle.length;
-        door.timelockDays = cycle[nextIdx];
-        ui.studioPreset = 'custom';
         render();
       });
     });

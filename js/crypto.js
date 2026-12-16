@@ -593,7 +593,7 @@
     const secpPkHex = bytesToHex(deriveSecpPubKey(seedPhrase, keyIndex));
 
     const safeDoors = (doors && doors.length ? doors : [
-      { id: 'd1', name: 'Door 1', locks: ['secp256k1'], timelockDays: 0, tripwire: false }
+      { id: 'd1', name: 'Path 1', locks: ['secp256k1'], tripwire: false }
     ]);
 
     const leaves = safeDoors.map((door, idx) => {
@@ -602,13 +602,6 @@
       const fullParts = [];
       let sigBytes = 0;
       let scriptBytes = 0;
-
-      if (door.timelockDays > 0) {
-        const blocks = door.timelockDays * 144;
-        parts.push(`${blocks} OP_CHECKSEQUENCEVERIFY OP_DROP`);
-        fullParts.push(`${blocks} OP_CHECKSEQUENCEVERIFY OP_DROP`);
-        scriptBytes += 6;
-      }
 
       if (door.tripwire && (locks.includes('secp256k1') || locks.includes('p521'))) {
         if (locks.includes('secp256k1')) {
@@ -652,9 +645,8 @@
 
       return {
         id: door.id || `door-${idx + 1}`,
-        name: door.name || `Door ${idx + 1}`,
+        name: door.name || `Path ${idx + 1}`,
         locks,
-        timelockDays: door.timelockDays || 0,
         tripwire: Boolean(door.tripwire),
         leafVersion: 0xc0,
         leafVersionHex: '0xc0',
