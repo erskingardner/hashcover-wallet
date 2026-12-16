@@ -821,7 +821,7 @@
           devShortLabel: 'secp256k1 (64 B)',
           disabled: tripped,
           warning: exposed ? 'Broken in simulation — use Quantum-Proof lock to move funds safely.' : null,
-          reason: tripped ? 'Auto-Lock shut this off because today’s standard lock is simulated as broken.' : null,
+          reason: tripped ? 'Tripwire shut this off because Current ECC is simulated as broken.' : null,
           sigBytes: SCHNORR_SIG_BYTES,
           quantumSafe: false,
           opcode: utxo.outputType === 'p2tr' ? 'Taproot Key Path' : 'OP_CHECKSIG',
@@ -848,7 +848,7 @@
           devShortLabel: 'P-521 (132 B)',
           disabled: tripped,
           warning: exposed ? 'Broken in Full Emergency — move funds using Quantum-Proof Lock.' : null,
-          reason: tripped ? 'Full Auto-Lock shut this off because all older locks are simulated as broken.' : null,
+          reason: tripped ? 'Full Tripwire shut this off because all elliptic-curve locks are simulated as broken.' : null,
           sigBytes: P521_SIG_BYTES,
           quantumSafe: false,
           opcode: 'OP_CHECKSIG_P521',
@@ -864,17 +864,17 @@
         paths.push({
           id: 'shrincs-stateful',
           tier: 'shrincs-stateful',
-          userLabel: statefulAvailable ? 'Quantum-Proof Lock' : 'Quantum-Proof (Device State Lost)',
+          userLabel: statefulAvailable ? 'Quantum-Proof (Stateful)' : 'Quantum-Proof (State Lost)',
           userDesc: statefulAvailable
-            ? 'Hash-based lock resistant to both quantum computers and classical elliptic-curve breaks. Uses a compact one-time key stored on this device.'
-            : 'This device lost its fast-key tracker — use the Emergency Seed Backup Lock below.',
+            ? 'Hash-based lock resistant to quantum computers and ECC breaks. Compact one-time key stored on this device.'
+            : 'Device lost its stateful key tracker — use the Stateless backup path instead.',
           devLabel: statefulAvailable
             ? `SHRINCS Stateful Leaf (Slot #${key.stateIndex} · ${statefulSig} B)`
             : 'SHRINCS Stateful (Unavailable — State Lost)',
-          shortLabel: 'Quantum-Proof Lock',
+          shortLabel: 'Quantum-Proof (Stateful)',
           devShortLabel: `SHRINCS Stateful (${statefulSig} B)`,
           disabled: !statefulAvailable,
-          reason: !statefulAvailable ? 'Device fast-key tracker was wiped — safely use Emergency Seed Backup Lock.' : null,
+          reason: !statefulAvailable ? 'Device key state was wiped — safely use Quantum-Proof (Stateless).' : null,
           sigBytes: statefulSig,
           quantumSafe: true,
           opcode: 'OP_CHECKSHRINCS',
@@ -885,10 +885,10 @@
         paths.push({
           id: 'shrincs-stateless',
           tier: 'shrincs-stateless',
-          userLabel: 'Emergency Seed Backup Lock',
-          userDesc: 'Always works from just your 12-word recovery phrase, even if you lose your phone. Higher network fee.',
+          userLabel: 'Quantum-Proof (Stateless)',
+          userDesc: 'Always works from just your 12-word recovery phrase, even if you lose your phone. Larger signature and fee.',
           devLabel: 'SHRINCS Stateless Fallback (SPHINCS+ · 5,777 B)',
-          shortLabel: 'Emergency Backup Lock',
+          shortLabel: 'Quantum-Proof (Stateless)',
           devShortLabel: 'SHRINCS Stateless (5,777 B)',
           disabled: false,
           sigBytes: STATELESS_SIG_BYTES,
@@ -918,12 +918,12 @@
         paths.push({
           id: 'p2wpkh',
           tier: 'secp256k1',
-          userLabel: 'Older Standard Lock',
+          userLabel: 'Current ECC (Standard)',
           userDesc: evalRes.secpExposed
-            ? 'Broken in this simulation — this older address has no quantum backup.'
-            : 'Classic Bitcoin lock. Upgrade these coins to add Stronger & Quantum-Proof locks.',
+            ? 'Broken in this simulation — this Standard Bitcoin coin has no quantum backup.'
+            : 'Standard Bitcoin signature. Upgrade these coins to add Stronger ECC & Quantum-Proof paths.',
           devLabel: 'Native SegWit ECDSA (72 B + 33 B pubkey)',
-          shortLabel: 'Older Standard Lock',
+          shortLabel: 'Current ECC',
           devShortLabel: 'ECDSA (72 B)',
           disabled: false,
           warning: evalRes.secpExposed ? 'Broken in simulation — no quantum fallback exists on this address.' : null,
@@ -939,7 +939,7 @@
       return paths;
     }
 
-    estimateTransaction({ utxoIds, spendPathChoice, recipientAddr, amountSats, feeRate, changeType = 'p2mr-tri', changeTripwire = 'all-ecc' }) {
+    estimateTransaction({ utxoIds, spendPathChoice = 'auto', spendPathByUtxo = null, recipientAddr, amountSats, feeRate, changeType = 'p2mr-tri', changeTripwire = 'all-ecc' }) {
       const C = global.HashCoverCrypto;
       const selected = this.state.utxos.filter((u) => utxoIds.includes(u.id));
       if (!selected.length) return null;
@@ -956,14 +956,29 @@
 
       for (const u of selected) {
         const avail = this.getAvailableSpendPaths(u);
-        let chosen = avail.find((p) => p.id === spendPathChoice && !p.disabled);
-        if (!chosen) {
-          chosen = avail.find((p) => !p.disabled) || avail[0];
+        const requested = (spendPathByUtxo && spendPathByUtxo[u.id]) || spendPathChoice;
+        let chosen = null;
+        if (requested && requested !== 'auto') {
+          chosen = avail.find((p) => p.id === requested && !p.disabled);
         }
-        resolvedPaths.push({ utxo: u, path: chosen });
+        if (!chosen) {
+          chosen = avail.find((p) => !p.disabled && !p.warning) || avail.find((p) => !p.disabled) || avail[0];
+        }
 
         const itemCountOverhead = 4;
         const wBytes = chosen.sigBytes + chosen.scriptBytes + chosen.controlBlockBytes + itemCountOverhead;
+        const inputVbytes = Math.ceil((41 * 4 + wBytes) / 4);
+        const inputFeeSats = Math.ceil(inputVbytes * feeRate);
+
+        resolvedPaths.push({
+          utxo: u,
+          path: chosen,
+          available: avail,
+          inputWitnessBytes: wBytes,
+          inputVbytes,
+          inputFeeSats
+        });
+
         witnessBytes += wBytes;
         totalSigBytes += chosen.sigBytes;
         totalScriptBytes += chosen.scriptBytes;
@@ -987,6 +1002,8 @@
       const vbytes = hasChange ? vbytesWithChange : vbytesNoChange;
       const feeSats = hasChange ? feeWithChange : Math.max(feeNoChange, totalIn - amountSats);
       const changeSats = hasChange ? totalIn - amountSats - feeSats : 0;
+      const overheadVbytes = 10 + recipientOutBytes + (hasChange ? changeOutBytes : 0) + 1;
+      const overheadFeeSats = Math.ceil(overheadVbytes * feeRate);
 
       const calcTier = (sigB, scriptB, ctrlB) => {
         const w = baseBytes * 4 + (2 + selected.length * (sigB + scriptB + ctrlB + 4));
@@ -1007,6 +1024,8 @@
         hasChange,
         baseBytes,
         witnessBytes,
+        overheadVbytes,
+        overheadFeeSats,
         totalSigBytes,
         totalScriptBytes,
         totalControlBytes,
@@ -1121,7 +1140,8 @@
 
     broadcastTransaction({
       utxoIds,
-      spendPathChoice,
+      spendPathChoice = 'auto',
+      spendPathByUtxo = null,
       recipientAddr,
       amountSats,
       feeRate,
@@ -1138,6 +1158,7 @@
       const est = this.estimateTransaction({
         utxoIds,
         spendPathChoice,
+        spendPathByUtxo,
         recipientAddr,
         amountSats,
         feeRate,
@@ -1268,10 +1289,19 @@
       }
 
       const addrClass = C.classifyAddress(recipientAddr);
+      const uniqueShortLabels = Array.from(new Set(est.resolvedPaths.map((r) => r.path.shortLabel)));
+      const uniqueDevLabels = Array.from(new Set(est.resolvedPaths.map((r) => r.path.devShortLabel)));
+      const combinedUserLabel = uniqueShortLabels.length > 1
+        ? `Mixed (${uniqueShortLabels.join(' + ')})`
+        : primaryPath.shortLabel;
+      const combinedDevLabel = uniqueDevLabels.length > 1
+        ? `Mixed (${uniqueDevLabels.join(' + ')})`
+        : primaryPath.devLabel;
+
       const tx = {
         txid,
         direction: isSelfSweep ? 'self' : 'sent',
-        label: label || `Sent Payment (${primaryPath.shortLabel})`,
+        label: label || `Sent Payment (${combinedUserLabel})`,
         amountSats,
         feeSats: est.feeSats,
         feeRate: est.feeRate,
@@ -1280,19 +1310,20 @@
         baseBytes: est.baseBytes,
         witnessBytes: est.witnessBytes,
         sigBytes: est.totalSigBytes,
-        spendPath: primaryPath.id,
-        spendPathUserLabel: primaryPath.shortLabel,
-        spendPathLabel: primaryPath.devLabel,
-        opcodeUsed: primaryPath.opcode,
+        spendPath: uniqueShortLabels.length > 1 ? 'mixed' : primaryPath.id,
+        spendPathUserLabel: combinedUserLabel,
+        spendPathLabel: combinedDevLabel,
+        opcodeUsed: Array.from(new Set(est.resolvedPaths.map((r) => r.path.opcode))).join(' + '),
         leafVersion: primaryPath.leafVersion,
         recipient: recipientAddr,
         recipientType: addrClass.type || 'unknown',
         confirmations: 1,
         timestamp: Date.now(),
-        inputs: est.selected.map((u) => ({
-          label: u.label,
-          outputType: u.outputType,
-          amountSats: u.amountSats
+        inputs: est.resolvedPaths.map(({ utxo, path }) => ({
+          label: utxo.label,
+          outputType: utxo.outputType,
+          amountSats: utxo.amountSats,
+          spendPath: path.shortLabel
         })),
         outputs,
         witnessStack

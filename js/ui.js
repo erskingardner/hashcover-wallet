@@ -31,10 +31,12 @@
     activeReceiveRecord: null,
     // Send state
     sendSelectedUtxoIds: [],
+    sendCoinMode: 'auto', // 'auto' | 'manual'
+    sendSigningLayout: 'bundled', // 'bundled' | 'per-coin'
+    sendSpendPathByUtxo: {}, // { [utxoId]: pathId }
     sendRecipient: '',
     sendAmountBtc: '0.10',
     sendFeeRate: 8,
-    sendSpendPath: 'secp256k1',
     sendChangeType: 'p2mr-tri',
     sendChangeTripwire: 'all-ecc',
     // Coins filter
@@ -810,15 +812,66 @@
     `;
   }
 
-  // --- VIEW 3: SEND & FEE EXPLORER ---
+  // --- VIEW 3: SEND BITCOIN ---
+  function autoSelectSendUtxos(amountSats) {
+    const s = wallet.state;
+    if (!s.utxos.length) return [];
+
+    const candidates = s.utxos
+      .map((u) => {
+        const ev = wallet.evaluateUtxoStatus(u);
+        const paths = wallet.getAvailableSpendPaths(u);
+        const hasSpendable = paths.some((p) => !p.disabled);
+        return { u, ev, hasSpendable };
+      })
+      .filter((x) => x.hasSpendable);
+
+    const pool = candidates.length ? candidates : s.utxos.map((u) => ({ u, ev: wallet.evaluateUtxoStatus(u), hasSpendable: true }));
+    const safePool = pool.filter((x) => x.ev.status !== 'exposed');
+    const orderedPool = safePool.length ? [...safePool, ...pool.filter((x) => x.ev.status === 'exposed')] : pool;
+
+    const targetWithBuffer = Math.max(1000, amountSats) + 2500;
+
+    // 1. Prefer the smallest single safe coin that covers the payment cleanly
+    const singleFit = (safePool.length ? safePool : pool)
+      .filter((x) => x.u.amountSats >= targetWithBuffer)
+      .sort((a, b) => a.u.amountSats - b.u.amountSats);
+    if (singleFit.length) {
+      return [singleFit[0].u.id];
+    }
+
+    // 2. Otherwise accumulate largest coins until target is covered
+    const picked = [];
+    let acc = 0;
+    const byLargest = [...orderedPool].sort((a, b) => {
+      const aSafe = a.ev.status !== 'exposed' ? 1 : 0;
+      const bSafe = b.ev.status !== 'exposed' ? 1 : 0;
+      if (aSafe !== bSafe) return bSafe - aSafe;
+      return b.u.amountSats - a.u.amountSats;
+    });
+    for (const item of byLargest) {
+      picked.push(item.u.id);
+      acc += item.u.amountSats;
+      if (acc >= targetWithBuffer) break;
+    }
+    return picked;
+  }
+
   function ensureSendDefaults() {
     const s = wallet.state;
     const validIds = new Set(s.utxos.map((u) => u.id));
     ui.sendSelectedUtxoIds = ui.sendSelectedUtxoIds.filter((id) => validIds.has(id));
-    if (ui.sendSelectedUtxoIds.length === 0 && s.utxos.length > 0) {
-      const preferred = s.utxos.find((u) => u.outputType === 'p2mr-tri') || s.utxos[0];
-      ui.sendSelectedUtxoIds = [preferred.id];
+    Object.keys(ui.sendSpendPathByUtxo).forEach((id) => {
+      if (!validIds.has(id)) delete ui.sendSpendPathByUtxo[id];
+    });
+
+    const amountSats = Math.round((parseFloat(ui.sendAmountBtc) || 0) * 1e8);
+    if (ui.sendCoinMode === 'auto') {
+      ui.sendSelectedUtxoIds = autoSelectSendUtxos(amountSats);
+    } else if (ui.sendSelectedUtxoIds.length === 0 && s.utxos.length > 0) {
+      ui.sendSelectedUtxoIds = autoSelectSendUtxos(amountSats).slice(0, 1);
     }
+
     if (!ui.sendRecipient) {
       ui.sendRecipient = C.buildOutputAddress({
         network: s.network,
@@ -838,26 +891,154 @@
     }
   }
 
+  function inputFeeForPath(pathObj, feeRate) {
+    const wBytes = pathObj.sigBytes + pathObj.scriptBytes + pathObj.controlBlockBytes + 4;
+    const vb = Math.ceil((41 * 4 + wBytes) / 4);
+    return { vbytes: vb, feeSats: Math.ceil(vb * feeRate) };
+  }
+
+  function buildSendBundles(resolvedPaths) {
+    const map = new Map();
+    resolvedPaths.forEach((entry) => {
+      const isStandardSingle = entry.available.length === 1 && entry.available[0].tier === 'secp256k1';
+      const key = isStandardSingle
+        ? 'standard-ecc-only'
+        : entry.available.map((p) => `${p.id}:${p.disabled ? '0' : '1'}`).join('|');
+
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          isStandardSingle,
+          entries: [],
+          available: entry.available
+        });
+      }
+      map.get(key).entries.push(entry);
+    });
+
+    return Array.from(map.values()).map((b) => {
+      const totalSats = b.entries.reduce((sum, e) => sum + e.utxo.amountSats, 0);
+      const chosenIds = new Set(b.entries.map((e) => e.path.id));
+      const isMixed = chosenIds.size > 1;
+      const activePathId = isMixed ? null : b.entries[0].path.id;
+
+      let title = '';
+      if (b.entries.length === 1) {
+        title = b.entries[0].utxo.label;
+      } else if (b.isStandardSingle) {
+        title = `${b.entries.length} Standard Bitcoin Coins`;
+      } else if (b.available.length === 2 && b.available[0].id === 'shrincs-stateful') {
+        title = `${b.entries.length} Quantum-Only Vault Coins`;
+      } else {
+        title = `${b.entries.length} Compatible Quantum-Ready Coins`;
+      }
+
+      return {
+        ...b,
+        title,
+        totalSats,
+        isMixed,
+        activePathId,
+        utxoIds: b.entries.map((e) => e.utxo.id)
+      };
+    });
+  }
+
+  function sendPathToneClass(pathId) {
+    if (pathId === 'p521') return 'path-cyan';
+    if (pathId === 'shrincs-stateless') return 'path-violet';
+    return '';
+  }
+
+  function sendPathBarColor(pathId) {
+    if (pathId === 'shrincs-stateful') return 'var(--emerald)';
+    if (pathId === 'shrincs-stateless') return 'var(--violet)';
+    if (pathId === 'p521') return 'var(--cyan)';
+    return '#94a3b8';
+  }
+
+  function renderSendPathSelector(options, activeId, feeRate, targetEntries, attrName, attrTargetValue, showMixedNote = false) {
+    // Single-path coins (e.g., Standard Bitcoin SegWit/Taproot) — show one calm status row instead of a fake choice
+    if (options.length === 1) {
+      const p = options[0];
+      const totalFee = targetEntries.reduce((sum, e) => sum + inputFeeForPath(e.available[0], feeRate).feeSats, 0);
+      const totalVb = targetEntries.reduce((sum, e) => sum + inputFeeForPath(e.available[0], feeRate).vbytes, 0);
+      return `
+        <div class="path-fixed-row">
+          <div>
+            <strong>${esc(ui.devMode ? p.devShortLabel : 'Current ECC')}</strong>
+            <span class="text-muted"> · Only Spend Path on ${targetEntries.length === 1 ? 'this coin' : 'these coins'}</span>
+            ${p.warning ? `<span class="badge badge-rose" style="margin-left:6px;">Exposed in simulation</span>` : ''}
+          </div>
+          <span class="mono" style="font-weight:600;color:#cbd5e1;">
+            +${M.formatUsd(totalFee)}${ui.devMode ? ` (${totalVb} vB)` : ''}
+          </span>
+        </div>
+      `;
+    }
+
+    return `
+      ${showMixedNote ? `<div class="text-muted" style="font-size:11.5px;">Coins in this bundle currently use different paths — click any path below to apply it to all ${targetEntries.length} coins together.</div>` : ''}
+      <div class="path-pill-grid">
+        ${options.map((p) => {
+          const sel = activeId === p.id && !p.disabled;
+          const totalFee = targetEntries.reduce((sum, e) => {
+            const match = e.available.find((ap) => ap.id === p.id) || p;
+            return sum + inputFeeForPath(match, feeRate).feeSats;
+          }, 0);
+          const totalVb = targetEntries.reduce((sum, e) => {
+            const match = e.available.find((ap) => ap.id === p.id) || p;
+            return sum + inputFeeForPath(match, feeRate).vbytes;
+          }, 0);
+
+          let subLine = '';
+          if (p.disabled) {
+            subLine = p.id === 'shrincs-stateful' ? 'Device state lost' : 'Off via Tripwire';
+          } else if (p.warning) {
+            subLine = 'Exposed in simulation';
+          } else if (ui.devMode) {
+            subLine = `${totalVb} vB · ${p.sigBytes.toLocaleString()} B sig`;
+          } else if (p.id === 'secp256k1') {
+            subLine = 'Lowest everyday fee';
+          } else if (p.id === 'p521') {
+            subLine = '521-bit curve · small bump';
+          } else if (p.id === 'shrincs-stateful') {
+            subLine = 'Compact device key';
+          } else if (p.id === 'shrincs-stateless') {
+            subLine = 'Seed-only fallback · larger fee';
+          }
+
+          return `
+            <button
+              type="button"
+              class="path-pill ${sel ? 'selected' : ''} ${sendPathToneClass(p.id)} ${p.disabled ? 'disabled' : ''}"
+              ${attrName}="${esc(attrTargetValue)}"
+              data-path-id="${esc(p.id)}"
+              ${p.disabled ? 'disabled' : ''}
+            >
+              <div class="path-pill-top">
+                <span class="path-pill-name">${sel ? '✓ ' : ''}${esc(ui.devMode ? p.devShortLabel : p.shortLabel)}</span>
+                <span class="path-pill-fee" style="${p.disabled ? 'color:#fca5a5;' : (p.id === 'shrincs-stateless' ? 'color:#c4b5fd;' : '')}">
+                  ${p.disabled ? 'OFF' : `+${M.formatUsd(totalFee)}`}
+                </span>
+              </div>
+              <div class="path-pill-sub">${esc(subLine)}</div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
   function renderSendView() {
     ensureSendDefaults();
     const s = wallet.state;
-    const selectedUtxos = s.utxos.filter((u) => ui.sendSelectedUtxoIds.includes(u.id));
-    const primaryUtxo = selectedUtxos[0] || null;
-    const availablePaths = primaryUtxo ? wallet.getAvailableSpendPaths(primaryUtxo) : [];
-
-    if (availablePaths.length) {
-      const cur = availablePaths.find((p) => p.id === ui.sendSpendPath && !p.disabled);
-      if (!cur) {
-        const firstEnabled = availablePaths.find((p) => !p.disabled) || availablePaths[0];
-        ui.sendSpendPath = firstEnabled.id;
-      }
-    }
-
     const amountSats = Math.round((parseFloat(ui.sendAmountBtc) || 0) * 1e8);
-    const est = selectedUtxos.length
+    const est = ui.sendSelectedUtxoIds.length
       ? wallet.estimateTransaction({
           utxoIds: ui.sendSelectedUtxoIds,
-          spendPathChoice: ui.sendSpendPath,
+          spendPathChoice: 'auto',
+          spendPathByUtxo: ui.sendSpendPathByUtxo,
           recipientAddr: ui.sendRecipient,
           amountSats,
           feeRate: ui.sendFeeRate,
@@ -872,177 +1053,328 @@
       : (addrInfo.witnessVersion === 2
           ? (ui.devMode ? 'P2MR (Witness v2)' : 'Quantum-Ready Address')
           : (ui.devMode ? addrInfo.label : 'Standard Bitcoin Address'));
-    const maxVbytes = est ? Math.max(est.comparisons.shrincsStateless.vbytes, est.vbytes, 1600) : 1600;
+
+    const bundles = est ? buildSendBundles(est.resolvedPaths) : [];
+    const totalSelectedSats = est ? est.totalIn : 0;
+    const canSplitPerCoin = est && est.resolvedPaths.length > 1;
+    const effectiveLayout = canSplitPerCoin ? ui.sendSigningLayout : 'per-coin';
+    const feePctOfSend = est && amountSats > 0 ? (est.feeSats / amountSats) * 100 : 0;
+
+    let blockerMsg = '';
+    if (!addrInfo.valid) {
+      blockerMsg = 'Enter a valid Bitcoin address to send.';
+    } else if (!est || est.selected.length === 0) {
+      blockerMsg = 'Select at least one coin to spend from.';
+    } else if (est.anyDisabled) {
+      blockerMsg = 'One of your selected coins has no active Spend Path in this simulation.';
+    } else if (amountSats <= 546) {
+      blockerMsg = 'Enter a send amount above dust (0.00001 BTC).';
+    } else if (!est.sufficient) {
+      blockerMsg = `Selected coins total ${M.formatBtcTrim(est.totalIn)} BTC — switch to Manual coin selection or lower the amount to cover ${M.formatBtcTrim(amountSats)} BTC + fee.`;
+    }
+
+    const maxBarFee = est
+      ? Math.max(est.overheadFeeSats, ...est.resolvedPaths.map((r) => r.inputFeeSats), 1)
+      : 1;
 
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Send Bitcoin</h1>
-          <p class="page-subtitle">Choose which lock signs your payment and see how stronger locks affect your network fee</p>
+          <p class="page-subtitle">Enter who you’re paying, pick your coins, and choose which Spend Path unlocks each coin</p>
         </div>
       </div>
 
-      <div class="grid-split">
-        <div class="card">
-          <div class="form-group">
-            <div class="form-label">
-              <span>1. Spend From</span>
-              <span class="mono text-emerald">${selectedUtxos.length} selected</span>
-            </div>
-            <div class="utxo-list" style="max-height:220px;overflow-y:auto;padding-right:2px;">
-              ${s.utxos.map((u) => {
-                const isSel = ui.sendSelectedUtxoIds.includes(u.id);
-                const evalRes = wallet.evaluateUtxoStatus(u);
-                return `
-                  <div class="utxo-card selectable ${isSel ? 'selected' : ''} ${evalRes.status === 'exposed' ? 'exposed' : ''}" style="padding:10px 12px;" data-toggle-send-utxo="${esc(u.id)}">
-                    <div class="utxo-top">
-                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <input type="checkbox" ${isSel ? 'checked' : ''} tabindex="-1" style="pointer-events:none;accent-color:var(--emerald);" />
-                        <strong style="font-size:13px;">${esc(u.label)}</strong>
-                        <span class="badge ${evalRes.badgeClass}">${ui.devMode ? typeBadge(u.outputType) : evalRes.badgeLabel}</span>
-                      </div>
-                      <span class="mono" style="font-weight:700;">${M.formatBtcTrim(u.amountSats)} BTC</span>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <div class="form-group">
-            <div class="form-label">
-              <span>2. Signing Lock</span>
-              <span class="text-muted" style="font-weight:400;">Tap to compare fees</span>
-            </div>
-            <div class="option-grid">
-              ${availablePaths.map((p) => {
-                const sel = ui.sendSpendPath === p.id && !p.disabled;
-                const badgeCls = p.id === 'shrincs-stateful' ? 'badge-emerald'
-                  : (p.id === 'shrincs-stateless' ? 'badge-violet'
-                    : (p.id === 'p521' ? 'badge-cyan' : 'badge-slate'));
-                const estForPath = est && est.comparisons[p.id === 'shrincs-stateful' ? 'shrincsStateful' : (p.id === 'shrincs-stateless' ? 'shrincsStateless' : (p.id === 'p521' ? 'p521' : 'secp256k1'))];
-                const pillText = p.disabled
-                  ? 'AUTO-LOCKED'
-                  : (ui.devMode ? `${p.sigBytes.toLocaleString()} B` : (estForPath ? M.formatUsd(estForPath.feeSats) : 'Ready'));
-                return `
-                  <button class="option-card ${sel ? 'selected' : ''} ${p.disabled ? 'disabled' : ''}" data-select-spend-path="${esc(p.id)}" ${p.disabled ? 'disabled' : ''}>
-                    <div class="option-card-top">
-                      <span class="option-card-title">${esc(ui.devMode ? p.devShortLabel : p.userLabel)}</span>
-                      <span class="badge ${p.disabled ? 'badge-rose' : badgeCls}">${pillText}</span>
-                    </div>
-                    <div class="option-card-desc">${esc(ui.devMode ? (p.reason || p.warning || `${p.opcode} · Leaf ${p.leafVersion}`) : p.userDesc)}</div>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <div class="form-group">
-            <div class="form-label">
-              <span>3. Send To</span>
+      <div class="send-layout">
+        <!-- Left Column: Clean 3-Step Flow -->
+        <div class="send-steps-col">
+          <!-- Step 1: Payment Details -->
+          <section class="card">
+            <div class="send-step-head">
+              <h2 class="send-step-title">
+                <span class="studio-step-num">1</span>
+                <span>Payment Details</span>
+              </h2>
               <span class="badge ${addrInfo.valid ? (addrInfo.witnessVersion === 2 ? 'badge-emerald' : 'badge-slate') : 'badge-rose'}">
                 ${esc(friendlyAddrBadge)}
               </span>
             </div>
-            <input type="text" id="send-recipient" class="input mono" value="${esc(ui.sendRecipient)}" placeholder="Paste Bitcoin address" />
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
-              <button class="btn btn-ghost btn-sm" data-preset-recipient="p2mr">Sample Quantum-Ready</button>
-              <button class="btn btn-ghost btn-sm" data-preset-recipient="p2tr">Sample Standard</button>
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="form-group">
-              <div class="form-label">
-                <span>4. Amount (BTC)</span>
-                <button class="btn btn-ghost btn-sm" id="btn-send-max" style="padding:1px 7px;min-height:22px;">Send Max</button>
-              </div>
-              <input type="number" step="0.001" min="0.00001" id="send-amount" class="input mono" value="${esc(ui.sendAmountBtc)}" />
-            </div>
 
             <div class="form-group">
               <div class="form-label">
-                <span>Network Busyness</span>
-                <span class="mono text-emerald">${ui.sendFeeRate} sat/vB</span>
+                <span>Recipient Address</span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;min-height:22px;font-size:11px;" data-preset-recipient="p2mr">Sample Quantum-Ready</button>
+                  <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;min-height:22px;font-size:11px;" data-preset-recipient="p2tr">Sample Standard</button>
+                </div>
               </div>
-              <input type="range" id="send-fee-slider" min="1" max="100" value="${ui.sendFeeRate}" style="margin-top:10px;" />
+              <input type="text" id="send-recipient" class="input mono" value="${esc(ui.sendRecipient)}" placeholder="Paste Bitcoin address (bc1z… / tb1z… / bc1p… / bc1q…)" />
             </div>
-          </div>
 
-          <button class="btn btn-primary full-width" id="btn-broadcast-tx" ${!est || !est.sufficient || !addrInfo.valid ? 'disabled' : ''}>
-            ${ICON_SEND} Send Payment ${est ? `(Fee: ${M.formatUsd(est.feeSats)})` : ''}
-          </button>
-        </div>
+            <div class="grid-2" style="gap:14px;">
+              <div class="form-group" style="margin-bottom:0;">
+                <div class="form-label">
+                  <span>Amount (BTC) <span class="mono text-muted" style="font-weight:400;">≈ ${M.formatUsd(amountSats)}</span></span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-send-max" style="padding:1px 7px;min-height:22px;font-size:11px;">Send Max</button>
+                </div>
+                <input type="number" step="0.001" min="0.00001" id="send-amount" class="input mono" value="${esc(ui.sendAmountBtc)}" />
+              </div>
 
-        <!-- Fee & Trade-Off Side Panel -->
-        <div style="display:flex;flex-direction:column;gap:16px;">
-          <div class="card">
-            <div class="card-header">
+              <div class="form-group" style="margin-bottom:0;">
+                <div class="form-label">
+                  <span>Fee Rate</span>
+                  <span class="mono text-emerald">${ui.sendFeeRate} sat/vB</span>
+                </div>
+                <div class="fee-preset-row">
+                  ${[
+                    { label: 'Slow · 2', val: 2 },
+                    { label: 'Normal · 8', val: 8 },
+                    { label: 'Fast · 25', val: 25 }
+                  ].map((fp) => `
+                    <button type="button" class="fee-preset-btn ${ui.sendFeeRate === fp.val ? 'active' : ''}" data-send-fee-preset="${fp.val}">${fp.label}</button>
+                  `).join('')}
+                </div>
+                <input type="range" id="send-fee-slider" min="1" max="100" value="${ui.sendFeeRate}" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Step 2: Coins to Spend -->
+          <section class="card">
+            <div class="send-step-head">
               <div>
-                <h2 class="card-title">Why Fees Differ Between Locks</h2>
-                <div class="card-subtitle">Stronger cryptographic proofs take more space in a Bitcoin block</div>
+                <h2 class="send-step-title">
+                  <span class="studio-step-num">2</span>
+                  <span>Coins to Spend</span>
+                </h2>
+                <div class="text-muted" style="font-size:12px;margin-top:3px;">
+                  ${ui.sendSelectedUtxoIds.length} coin${ui.sendSelectedUtxoIds.length === 1 ? '' : 's'} selected · <span class="mono text-emerald">${M.formatBtcTrim(totalSelectedSats)} BTC</span> available
+                </div>
               </div>
+              <div class="seg-switch" role="group" aria-label="Coin selection mode">
+                <button type="button" class="seg-switch-btn ${ui.sendCoinMode === 'auto' ? 'active' : ''}" data-send-coin-mode="auto">Auto-select</button>
+                <button type="button" class="seg-switch-btn ${ui.sendCoinMode === 'manual' ? 'active' : ''}" data-send-coin-mode="manual">Choose manually</button>
+              </div>
+            </div>
+
+            ${ui.sendCoinMode === 'auto' ? `
+              <div class="auto-coin-strip">
+                ${(est ? est.selected : []).map((u) => {
+                  const ev = wallet.evaluateUtxoStatus(u);
+                  return `
+                    <div class="auto-coin-chip">
+                      <strong>${esc(u.label)}</strong>
+                      <span class="badge ${ev.badgeClass}">${esc(ui.devMode ? typeBadge(u.outputType) : ev.badgeLabel)}</span>
+                      <span class="mono" style="font-weight:700;">${M.formatBtcTrim(u.amountSats)} BTC</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              <div class="text-muted" style="font-size:11.5px;margin-top:10px;">
+                Wallet picked the cleanest coin${ui.sendSelectedUtxoIds.length === 1 ? '' : 's'} to cover ${M.formatBtcTrim(amountSats)} BTC. Switch to <strong>Choose manually</strong> to combine multiple coins and see how Spend Paths bundle together.
+              </div>
+            ` : `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+                <button type="button" class="btn btn-ghost btn-sm" data-send-quick-coins="auto">Auto-pick for amount</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-send-quick-coins="legacy">Select Standard Bitcoin coins</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-send-quick-coins="all">Select all coins</button>
+              </div>
+              <div class="utxo-list" style="max-height:250px;overflow-y:auto;padding-right:2px;">
+                ${s.utxos.map((u) => {
+                  const isSel = ui.sendSelectedUtxoIds.includes(u.id);
+                  const evalRes = wallet.evaluateUtxoStatus(u);
+                  const paths = wallet.getAvailableSpendPaths(u);
+                  const pathCountLabel = paths.length === 1 ? '1 path' : `${paths.length} paths`;
+                  return `
+                    <div class="utxo-card selectable ${isSel ? 'selected' : ''} ${evalRes.status === 'exposed' ? 'exposed' : ''}" style="padding:10px 12px;" data-toggle-send-utxo="${esc(u.id)}">
+                      <div class="utxo-top">
+                        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                          <input type="checkbox" ${isSel ? 'checked' : ''} tabindex="-1" style="pointer-events:none;accent-color:var(--emerald);" />
+                          <strong style="font-size:13px;">${esc(u.label)}</strong>
+                          <span class="badge ${evalRes.badgeClass}">${esc(ui.devMode ? typeBadge(u.outputType) : evalRes.badgeLabel)}</span>
+                          <span class="text-muted mono" style="font-size:11px;">${pathCountLabel}</span>
+                        </div>
+                        <span class="mono" style="font-weight:700;">${M.formatBtcTrim(u.amountSats)} BTC</span>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </section>
+
+          <!-- Step 3: Spend Paths (How Each Coin Unlocks) -->
+          <section class="card">
+            <div class="send-step-head">
+              <div>
+                <h2 class="send-step-title">
+                  <span class="studio-step-num">3</span>
+                  <span>Choose Spend Path</span>
+                </h2>
+                <div class="text-muted" style="font-size:12px;margin-top:3px;">
+                  Decide which Spend Path unlocks each coin. Compatible coins bundle into one choice — or split to pick per coin.
+                </div>
+              </div>
+              ${canSplitPerCoin ? `
+                <div class="seg-switch" role="group" aria-label="Spend path layout">
+                  <button type="button" class="seg-switch-btn ${ui.sendSigningLayout === 'bundled' ? 'active' : ''}" data-send-signing-layout="bundled">Bundled</button>
+                  <button type="button" class="seg-switch-btn ${ui.sendSigningLayout === 'per-coin' ? 'active' : ''}" data-send-signing-layout="per-coin">Per Coin (${est.resolvedPaths.length})</button>
+                </div>
+              ` : ''}
             </div>
 
             ${est ? `
-              <div class="kv-grid" style="margin-bottom:16px;">
-                <div class="kv-item">
-                  <div class="kv-label">Estimated Fee</div>
-                  <div class="kv-val mono text-emerald">${M.formatUsd(est.feeSats)} <span class="text-muted">(${M.formatSats(est.feeSats)} sats)</span></div>
-                </div>
-                <div class="kv-item">
-                  <div class="kv-label">Change Returned</div>
-                  <div class="kv-val mono">${est.hasChange ? `${M.formatBtcTrim(est.changeSats)} BTC` : 'Full Coin'}</div>
+              <div class="send-bundle-list">
+                ${effectiveLayout === 'bundled'
+                  ? bundles.map((b) => `
+                      <div class="send-bundle-card">
+                        <div class="send-bundle-head">
+                          <div>
+                            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                              <strong style="font-size:13.5px;">${esc(b.title)}</strong>
+                              ${b.entries.length > 1 ? `<span class="badge badge-slate">Bundled · ${b.entries.length} inputs</span>` : ''}
+                              ${b.isMixed ? `<span class="badge badge-amber">Mixed paths</span>` : ''}
+                            </div>
+                            ${b.entries.length > 1 ? `
+                              <div class="send-bundle-coins">
+                                ${b.entries.map((e) => `${esc(e.utxo.label)} (${M.formatBtcTrim(e.utxo.amountSats)} BTC)`).join(' · ')}
+                              </div>
+                            ` : ''}
+                          </div>
+                          <div style="display:flex;align-items:center;gap:8px;">
+                            <span class="mono" style="font-weight:700;font-size:13px;">${M.formatBtcTrim(b.totalSats)} BTC</span>
+                            ${b.entries.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;min-height:22px;font-size:11px;" data-send-signing-layout="per-coin">Split</button>` : ''}
+                          </div>
+                        </div>
+                        ${renderSendPathSelector(b.available, b.activePathId, ui.sendFeeRate, b.entries, 'data-send-bundle-utxos', b.utxoIds.join(','), b.isMixed)}
+                      </div>
+                    `).join('')
+                  : est.resolvedPaths.map((entry) => {
+                      const ev = wallet.evaluateUtxoStatus(entry.utxo);
+                      return `
+                        <div class="send-bundle-card">
+                          <div class="send-bundle-head">
+                            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                              <strong style="font-size:13.5px;">${esc(entry.utxo.label)}</strong>
+                              <span class="badge ${ev.badgeClass}">${esc(ui.devMode ? typeBadge(entry.utxo.outputType) : ev.badgeLabel)}</span>
+                            </div>
+                            <span class="mono" style="font-weight:700;font-size:13px;">${M.formatBtcTrim(entry.utxo.amountSats)} BTC</span>
+                          </div>
+                          ${renderSendPathSelector(entry.available, entry.path.id, ui.sendFeeRate, [entry], 'data-send-coin-utxo', entry.utxo.id, false)}
+                        </div>
+                      `;
+                    }).join('')}
+              </div>
+            ` : '<div class="callout">Select at least one coin above to choose how it unlocks.</div>'}
+          </section>
+        </div>
+
+        <!-- Right Column: Sticky Live Summary & Per-Input Fee Breakdown -->
+        <aside class="send-summary-col">
+          <div class="card">
+            <div class="summary-hero">
+              <div>
+                <div class="text-muted" style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">You’re Sending</div>
+                <div class="summary-amount-btc">${M.formatBtcTrim(amountSats)} BTC</div>
+              </div>
+              <div class="mono text-muted" style="font-size:13px;">${M.formatUsd(amountSats)}</div>
+            </div>
+
+            <div class="summary-rows">
+              <div class="summary-row">
+                <span class="summary-row-label">To</span>
+                <span class="summary-row-val mono" style="font-size:12px;">${esc(M.shortHex(ui.sendRecipient || '—', 10, 8))}</span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-row-label">Coins Used</span>
+                <span class="summary-row-val mono">${est ? `${est.selected.length} (${M.formatBtcTrim(est.totalIn)} BTC)` : '0'}</span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-row-label">Network Fee</span>
+                <span class="summary-row-val mono ${feePctOfSend >= 10 ? 'text-amber' : 'text-emerald'}">
+                  ${est ? `${M.formatUsd(est.feeSats)} <span class="text-muted" style="font-weight:400;">(${M.formatSats(est.feeSats)} sats${ui.devMode ? ` · ${est.vbytes} vB` : ''})</span>` : '—'}
+                </span>
+              </div>
+              <div class="summary-row">
+                <span class="summary-row-label">Change Back</span>
+                <span class="summary-row-val mono">
+                  ${est ? (est.hasChange ? `${M.formatBtcTrim(est.changeSats)} BTC <span class="badge badge-emerald" style="margin-left:4px;font-size:10px;">Quantum-Ready</span>` : 'Full Coin (No Change)') : '—'}
+                </span>
+              </div>
+            </div>
+
+            ${blockerMsg ? `<div class="callout rose" style="font-size:12px;margin-bottom:12px;">${esc(blockerMsg)}</div>` : ''}
+
+            <button type="button" class="btn btn-primary full-width" id="btn-broadcast-tx" ${blockerMsg ? 'disabled' : ''}>
+              ${ICON_SEND} Send ${M.formatBtcTrim(amountSats)} BTC ${est ? `(Fee: ${M.formatUsd(est.feeSats)})` : ''}
+            </button>
+          </div>
+
+          ${est ? `
+            <div class="card">
+              <div class="card-header" style="margin-bottom:12px;">
+                <div>
+                  <h2 class="card-title" style="font-size:14.5px;">Signing Fee Breakdown</h2>
+                  <div class="card-subtitle">Each coin’s Spend Path adds its own signature cost</div>
                 </div>
               </div>
 
               <div class="weight-bar-group">
-                ${[
-                  { key: 'secp256k1', label: ui.devMode ? 'secp256k1 (64 B)' : 'Current ECC', color: '#94a3b8', data: est.comparisons.secp256k1 },
-                  { key: 'p521', label: ui.devMode ? 'P-521 (132 B)' : 'Stronger ECC', color: 'var(--cyan)', data: est.comparisons.p521 },
-                  { key: 'shrincs-stateful', label: ui.devMode ? 'SHRINCS Stateful (324 B)' : 'Quantum-Proof Lock', color: 'var(--emerald)', data: est.comparisons.shrincsStateful },
-                  { key: 'shrincs-stateless', label: ui.devMode ? 'SHRINCS Stateless (5,777 B)' : 'Emergency Seed Backup', color: 'var(--violet)', data: est.comparisons.shrincsStateless }
-                ].map((row) => {
-                  const pct = Math.min(100, Math.max(6, (row.data.vbytes / maxVbytes) * 100));
-                  const isCurrent = ui.sendSpendPath === row.key;
+                <div class="weight-row">
+                  <div class="weight-row-top">
+                    <span style="color:var(--text-secondary);">Base Tx &amp; Outputs</span>
+                    <span class="mono">
+                      <strong>${M.formatUsd(est.overheadFeeSats)}</strong>
+                      ${ui.devMode ? `<span class="text-muted"> (${est.overheadVbytes} vB)</span>` : ''}
+                    </span>
+                  </div>
+                  <div class="weight-bar-track">
+                    <div class="weight-bar-fill" style="width:${Math.max(8, (est.overheadFeeSats / maxBarFee) * 100)}%;background:#64748b;"></div>
+                  </div>
+                </div>
+
+                ${est.resolvedPaths.map((r) => {
+                  const pct = Math.min(100, Math.max(8, (r.inputFeeSats / maxBarFee) * 100));
+                  const barCol = sendPathBarColor(r.path.id);
                   return `
                     <div class="weight-row">
                       <div class="weight-row-top">
-                        <span style="${isCurrent ? 'font-weight:700;color:var(--text-primary);' : 'color:var(--text-secondary);'}">
-                          ${isCurrent ? '▸ ' : ''}${row.label}
+                        <span style="color:var(--text-primary);font-weight:600;">
+                          ${esc(r.utxo.label)}
+                          <span class="text-muted" style="font-weight:400;"> · ${esc(ui.devMode ? r.path.devShortLabel : r.path.shortLabel)}</span>
                         </span>
                         <span class="mono">
-                          <strong>${M.formatUsd(row.data.feeSats)}</strong>
-                          <span class="text-muted">(${M.formatSats(row.data.feeSats)} sats${ui.devMode ? ` · ${row.data.vbytes} vB` : ''})</span>
+                          <strong>${M.formatUsd(r.inputFeeSats)}</strong>
+                          ${ui.devMode ? `<span class="text-muted"> (${r.inputVbytes} vB)</span>` : ''}
                         </span>
                       </div>
                       <div class="weight-bar-track">
-                        <div class="weight-bar-fill" style="width:${pct}%;background:${row.color};"></div>
+                        <div class="weight-bar-fill" style="width:${pct}%;background:${barCol};"></div>
                       </div>
                     </div>
                   `;
                 }).join('')}
               </div>
 
-              ${ui.devMode ? `
-                <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
-                  <div class="weight-row-top" style="margin-bottom:5px;">
+              <details class="tech-drawer" style="margin-top:14px;" ${ui.devMode ? 'open' : ''}>
+                <summary>Transaction Weight &amp; Witness Details</summary>
+                <div class="tech-drawer-body" style="font-size:12px;">
+                  <div class="weight-row-top">
                     <span>Base Tx: <strong class="mono">${est.baseBytes} vB</strong></span>
-                    <span>Witness (÷4): <strong class="mono text-emerald">${Math.ceil(est.witnessBytes / 4)} vB</strong> <span class="text-muted">(${est.witnessBytes} raw B · ${est.weight} WU)</span></span>
+                    <span>Witness (÷4): <strong class="mono text-emerald">${Math.ceil(est.witnessBytes / 4)} vB</strong></span>
+                  </div>
+                  <div class="text-muted mono" style="font-size:11px;">
+                    Total: ${est.vbytes} vB (${est.weight.toLocaleString()} WU) · Raw witness: ${est.witnessBytes.toLocaleString()} B
                   </div>
                   <div class="stacked-bar">
                     <div style="width:${Math.max(8, (est.baseBytes / est.vbytes) * 100)}%;background:#64748b;"></div>
                     <div style="width:${Math.max(4, ((est.vbytes - est.baseBytes) / est.vbytes) * 100)}%;background:var(--emerald);"></div>
                   </div>
                 </div>
-              ` : ''}
-            ` : '<div class="callout">Select a coin above to preview network fees.</div>'}
-          </div>
-
-          <div class="callout cyan" style="font-size:12.5px;">
-            <strong>Good to know:</strong> Most days, your wallet can automatically pick the cheapest safe lock. You only pay the larger <strong>Emergency Seed Backup</strong> fee if you lose your phone and recover from your 12-word phrase.
-          </div>
-        </div>
+              </details>
+            </div>
+          ` : ''}
+        </aside>
       </div>
     `;
   }
@@ -2352,7 +2684,9 @@
 
     root.querySelectorAll('[data-spend-utxo]').forEach((el) => {
       el.addEventListener('click', () => {
+        ui.sendCoinMode = 'manual';
         ui.sendSelectedUtxoIds = [el.dataset.spendUtxo];
+        ui.sendSpendPathByUtxo = {};
         const u = wallet.state.utxos.find((x) => x.id === el.dataset.spendUtxo);
         if (u) ui.sendAmountBtc = M.formatBtcTrim(Math.floor(u.amountSats * 0.5));
         navigate('send');
@@ -2444,8 +2778,45 @@
     }
 
     // Send view events
+    const renderPreservingInput = (inputId, posStart, posEnd) => {
+      render();
+      const el = document.getElementById(inputId);
+      if (el) {
+        el.focus();
+        if (typeof posStart === 'number' && el.setSelectionRange) {
+          try { el.setSelectionRange(posStart, posEnd); } catch (_) {}
+        }
+      }
+    };
+
+    root.querySelectorAll('[data-send-coin-mode]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.sendCoinMode = el.dataset.sendCoinMode;
+        render();
+      });
+    });
+
+    root.querySelectorAll('[data-send-quick-coins]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const mode = el.dataset.sendQuickCoins;
+        ui.sendCoinMode = 'manual';
+        if (mode === 'auto') {
+          const amountSats = Math.round((parseFloat(ui.sendAmountBtc) || 0) * 1e8);
+          ui.sendSelectedUtxoIds = autoSelectSendUtxos(amountSats);
+        } else if (mode === 'legacy') {
+          const legacy = wallet.state.utxos.filter((u) => !M.OUTPUT_TYPE_META[u.outputType].isP2MR).map((u) => u.id);
+          if (legacy.length) ui.sendSelectedUtxoIds = legacy;
+          else showToast('No Standard Bitcoin coins left in this wallet', 'warn');
+        } else if (mode === 'all') {
+          ui.sendSelectedUtxoIds = wallet.state.utxos.map((u) => u.id);
+        }
+        render();
+      });
+    });
+
     root.querySelectorAll('[data-toggle-send-utxo]').forEach((el) => {
       el.addEventListener('click', () => {
+        ui.sendCoinMode = 'manual';
         const id = el.dataset.toggleSendUtxo;
         if (ui.sendSelectedUtxoIds.includes(id)) {
           if (ui.sendSelectedUtxoIds.length > 1) {
@@ -2458,9 +2829,25 @@
       });
     });
 
-    root.querySelectorAll('[data-select-spend-path]').forEach((el) => {
+    root.querySelectorAll('[data-send-signing-layout]').forEach((el) => {
       el.addEventListener('click', () => {
-        ui.sendSpendPath = el.dataset.selectSpendPath;
+        ui.sendSigningLayout = el.dataset.sendSigningLayout;
+        render();
+      });
+    });
+
+    root.querySelectorAll('[data-send-bundle-utxos]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const ids = el.dataset.sendBundleUtxos.split(',').filter(Boolean);
+        const pathId = el.dataset.pathId;
+        ids.forEach((id) => { ui.sendSpendPathByUtxo[id] = pathId; });
+        render();
+      });
+    });
+
+    root.querySelectorAll('[data-send-coin-utxo]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.sendSpendPathByUtxo[el.dataset.sendCoinUtxo] = el.dataset.pathId;
         render();
       });
     });
@@ -2468,8 +2855,10 @@
     const sendRecipientEl = $('#send-recipient');
     if (sendRecipientEl) {
       sendRecipientEl.addEventListener('input', (e) => {
+        const start = e.target.selectionStart;
+        const end = e.target.selectionEnd;
         ui.sendRecipient = e.target.value.trim();
-        render();
+        renderPreservingInput('send-recipient', start, end);
       });
     }
 
@@ -2490,9 +2879,9 @@
 
     const sendAmountEl = $('#send-amount');
     if (sendAmountEl) {
-      sendAmountEl.addEventListener('change', (e) => {
+      sendAmountEl.addEventListener('input', (e) => {
         ui.sendAmountBtc = e.target.value;
-        render();
+        renderPreservingInput('send-amount');
       });
     }
 
@@ -2503,16 +2892,24 @@
         const total = sel.reduce((s, u) => s + u.amountSats, 0);
         const probe = wallet.estimateTransaction({
           utxoIds: ui.sendSelectedUtxoIds,
-          spendPathChoice: ui.sendSpendPath,
+          spendPathChoice: 'auto',
+          spendPathByUtxo: ui.sendSpendPathByUtxo,
           recipientAddr: ui.sendRecipient,
           amountSats: Math.max(1000, total - 1000),
           feeRate: ui.sendFeeRate
         });
         const maxSats = Math.max(0, total - (probe ? probe.feeSats : 1000));
-        ui.sendAmountBtc = (maxSats / 1e8).toFixed(8);
+        ui.sendAmountBtc = M.formatBtcTrim(maxSats);
         render();
       });
     }
+
+    root.querySelectorAll('[data-send-fee-preset]').forEach((el) => {
+      el.addEventListener('click', () => {
+        ui.sendFeeRate = Number(el.dataset.sendFeePreset);
+        render();
+      });
+    });
 
     const sendFeeSlider = $('#send-fee-slider');
     if (sendFeeSlider) {
@@ -2529,7 +2926,8 @@
           const amountSats = Math.round((parseFloat(ui.sendAmountBtc) || 0) * 1e8);
           const tx = wallet.broadcastTransaction({
             utxoIds: ui.sendSelectedUtxoIds,
-            spendPathChoice: ui.sendSpendPath,
+            spendPathChoice: 'auto',
+            spendPathByUtxo: ui.sendSpendPathByUtxo,
             recipientAddr: ui.sendRecipient,
             amountSats,
             feeRate: ui.sendFeeRate,
@@ -2537,6 +2935,8 @@
             changeTripwire: ui.sendChangeTripwire
           });
           ui.sendSelectedUtxoIds = [];
+          ui.sendSpendPathByUtxo = {};
+          ui.sendCoinMode = 'auto';
           showToast(`Payment sent via ${tx.spendPathUserLabel} (Fee: ${M.formatUsd(tx.feeSats)})`);
           navigate('overview');
           inspectTransaction(tx.txid);
@@ -2798,6 +3198,8 @@
         ui.upgradeStep = 1;
         ui.upgradeSelectedIds = [];
         ui.sendSelectedUtxoIds = [];
+        ui.sendSpendPathByUtxo = {};
+        ui.sendCoinMode = 'auto';
         ui.activeReceiveRecord = null;
         showToast('Demo wallet reset to starting coins');
       });
@@ -2812,7 +3214,7 @@
           'Keep this file alongside your 12-word recovery phrase',
           `
             <div class="callout amber" style="font-size:12.5px;">
-              <strong>Why you need both:</strong> Your 12-word phrase backs up your keys, while this Vault Blueprint records which locks and Auto-Lock settings protect each coin — so any future wallet can restore everything cleanly.
+              <strong>Why you need both:</strong> Your 12-word phrase backs up your keys, while this Vault Blueprint records which Spend Paths and Tripwire settings protect each coin — so any future wallet can restore everything cleanly.
             </div>
             <pre class="witness-item" style="white-space:pre-wrap;max-height:320px;overflow:auto;">${esc(json)}</pre>
             <button class="btn btn-primary" id="btn-copy-backup">Copy Vault Backup</button>
@@ -2883,8 +3285,10 @@
       ui.upgradeStep = 1;
       ui.upgradeSelectedIds = [];
       ui.sendSelectedUtxoIds = [];
+      ui.sendSpendPathByUtxo = {};
+      ui.sendCoinMode = 'auto';
       ui.activeReceiveRecord = null;
-      showToast('Demo wallet reset to starting balances');
+      showToast('Demo wallet reset to starting coins');
     });
 
     $('#modal-close').addEventListener('click', closeModal);
