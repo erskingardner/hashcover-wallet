@@ -2390,8 +2390,8 @@
     const svgW = 900;
     const midY = topPad + (count * rowH) / 2;
     const startX = 112;
-    const pipeLeft = 186;
-    const pipeRight = 696;
+    const pipeLeft = 172;
+    const pipeRight = 710;
     const endX = 768;
 
     const anyBreached = evals.some((x) => x.ev.attackerCanSteal);
@@ -2427,8 +2427,11 @@
             subColor = '#64748b';
           }
         }
+        const cellTitle = ls.kind === 'shrincs'
+          ? (ui.devMode ? 'SHRINCS' : 'Quantum-Proof Lock')
+          : lockDisplayName(ls.kind, sit.stateLost);
         cells.push({
-          title: lockDisplayName(ls.kind, sit.stateLost),
+          title: cellTitle,
           status: ls.status,
           statusText: ls.shortBadge,
           subTag,
@@ -2437,7 +2440,7 @@
       });
 
       const isHybrid = cells.length > 1;
-      const cellW = cells.length >= 4 ? 118 : (cells.length === 3 ? 148 : (cells.length === 2 ? 196 : 252));
+      const cellW = cells.length >= 4 ? 130 : (cells.length === 3 ? 174 : (cells.length === 2 ? 204 : 260));
       const blockW = cellW * cells.length;
       const blockH = 76;
       const blockX = (pipeLeft + pipeRight) / 2 - blockW / 2;
@@ -2545,10 +2548,11 @@
           pathsSvg += `<text x="${cx}" y="${y + 3}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-family="monospace" font-weight="700">AND</text>`;
         }
 
+        const titleFontSize = cells.length >= 4 ? '10' : (cells.length === 3 ? '11.2' : '12');
         pathsSvg += `
-          <text x="${cellMidX}" y="${blockY + 22}" text-anchor="middle" fill="#f1f5f9" font-size="${cells.length >= 4 ? '10.5' : '12'}" font-weight="700">${esc(c.title)}</text>
-          <text x="${cellMidX}" y="${blockY + 41}" text-anchor="middle" fill="${statusCol}" font-size="9.5" font-family="monospace" font-weight="700">${esc(c.statusText)}</text>
-          <text x="${cellMidX}" y="${blockY + 59}" text-anchor="middle" fill="${c.subColor}" font-size="9.2" font-weight="600">${esc(c.subTag)}</text>
+          <text x="${cellMidX}" y="${blockY + 22}" text-anchor="middle" fill="#f1f5f9" font-size="${titleFontSize}" font-weight="700">${esc(c.title)}</text>
+          <text x="${cellMidX}" y="${blockY + 41}" text-anchor="middle" fill="${statusCol}" font-size="9.3" font-family="monospace" font-weight="700">${esc(c.statusText)}</text>
+          <text x="${cellMidX}" y="${blockY + 59}" text-anchor="middle" fill="${c.subColor}" font-size="9.1" font-weight="600">${esc(c.subTag)}</text>
         `;
       });
 
