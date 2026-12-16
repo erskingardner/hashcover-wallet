@@ -1625,10 +1625,12 @@
     }
 
     const count = vault.leaves.length;
-    const rowH = 138;
-    const svgH = Math.max(296, count * rowH + 74);
+    const rowH = 142;
+    const topPad = 40;
+    const bottomPad = 24;
+    const svgH = Math.max(290, topPad + count * rowH + bottomPad);
     const svgW = 900;
-    const midY = svgH / 2 + 10;
+    const midY = topPad + (count * rowH) / 2;
     const startX = 112;
     const pipeLeft = 186;
     const pipeRight = 696;
@@ -1648,7 +1650,7 @@
 
     let pathsSvg = '';
     evals.forEach(({ leaf, ev }, i) => {
-      const y = 78 + i * rowH + (svgH - (count * rowH + 74)) / 2;
+      const y = topPad + i * rowH + rowH / 2;
       const isSelected = ev.ownerCanSpend && ui.studioActiveDoorId === leaf.id;
       const ownerLaneY = isAttack ? y - 11 : y;
       const attackLaneY = y + 11;
@@ -1840,18 +1842,22 @@
       `;
     }
 
-    // Crisp inline legend at top of SVG
-    const legendSvg = `
-      <g transform="translate(16, 16)">
-        <line x1="0" y1="7" x2="26" y2="7" stroke="#10b981" stroke-width="3.2" stroke-dasharray="6 4"/>
-        <text x="34" y="11" fill="#a7f3d0" font-size="10.5" font-weight="600">Your Spend Pipe</text>
+    // Clean HTML legend bar above the SVG so it never overlaps Path 1's title
+    const legendHtml = `
+      <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:2px 4px 10px;border-bottom:1px solid var(--border);margin-bottom:10px;font-size:12px;">
+        <span style="display:inline-flex;align-items:center;gap:8px;color:#a7f3d0;font-weight:600;">
+          <svg width="26" height="8" viewBox="0 0 26 8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#10b981" stroke-width="3" stroke-dasharray="6 4"/></svg>
+          Your Spend Pipe
+        </span>
         ${isAttack ? `
-          <line x1="148" y1="7" x2="174" y2="7" stroke="#ef4444" stroke-width="3.2" stroke-dasharray="6 4"/>
-          <text x="182" y="11" fill="#fca5a5" font-size="10.5" font-weight="600">Attacker Pipe (stops at green bar if blocked)</text>
+          <span style="display:inline-flex;align-items:center;gap:8px;color:#fca5a5;font-weight:600;">
+            <svg width="26" height="8" viewBox="0 0 26 8" aria-hidden="true"><line x1="0" y1="4" x2="26" y2="4" stroke="#ef4444" stroke-width="3" stroke-dasharray="6 4"/></svg>
+            Attacker Pipe (stops at green shield bar when blocked)
+          </span>
         ` : `
-          <text x="148" y="11" fill="#64748b" font-size="10.5">Click any open Spend Path to preview spending through it</text>
+          <span class="text-muted">Click any open Spend Path to preview spending through it</span>
         `}
-      </g>
+      </div>
     `;
 
     return `
@@ -1860,8 +1866,8 @@
         ${isAttack ? ' Top <strong class="text-emerald">green pipe</strong> shows whether <strong>you</strong> can still spend; bottom <strong class="text-rose">red pipe</strong> shows whether an <strong>attacker</strong> is blocked or breaks through.' : ''}
       </div>
       <div class="svg-stage">
+        ${legendHtml}
         <svg viewBox="0 0 ${svgW} ${svgH}" class="studio-svg" role="img" aria-label="Spend paths diagram">
-          ${legendSvg}
           ${pathsSvg}
           <rect x="12" y="${midY - 36}" width="100" height="72" rx="14" fill="#101826" stroke="#f7931a" stroke-width="2"/>
           <text x="62" y="${midY - 5}" text-anchor="middle" fill="#f7931a" font-size="11.5" font-weight="700">YOUR COIN</text>
